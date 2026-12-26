@@ -1,9 +1,10 @@
 from google import genai
 from google.genai import types
 
-
-EMBEDDING_MODEL = "gemini-embedding-2"
-EMBEDDING_DIMENSIONS = 768
+from app.config import (
+    GEMINI_EMBEDDING_DIMENSIONS,
+    GEMINI_EMBEDDING_MODEL,
+)
 
 
 async def generate_embedding(
@@ -23,10 +24,10 @@ async def generate_embedding(
     client = genai.Client(api_key=api_key)
 
     response = await client.aio.models.embed_content(
-        model=EMBEDDING_MODEL,
+        model=GEMINI_EMBEDDING_MODEL,
         contents=text,
         config=types.EmbedContentConfig(
-            output_dimensionality=EMBEDDING_DIMENSIONS,
+            output_dimensionality=GEMINI_EMBEDDING_DIMENSIONS,
         ),
     )
 
@@ -42,7 +43,7 @@ async def generate_embedding(
             "Gemini returned an empty embedding"
         )
 
-    if len(embedding) != EMBEDDING_DIMENSIONS:
+    if len(embedding) != GEMINI_EMBEDDING_DIMENSIONS:
         raise ValueError(
             "Unexpected embedding dimension: "
             f"{len(embedding)}"

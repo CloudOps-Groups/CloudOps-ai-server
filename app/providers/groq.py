@@ -2,6 +2,7 @@ import json
 
 from groq import AsyncGroq, APIStatusError
 
+from app.config import GROQ_DEFAULT_MODEL
 from .base import (
     AIProvider,
     AIResponse,
@@ -29,7 +30,7 @@ class GroqProvider(AIProvider):
 
         try:
             request: dict = {
-                "model": model or "openai/gpt-oss-20b",
+                "model": model or GROQ_DEFAULT_MODEL,
                 "messages": messages,
             }
 

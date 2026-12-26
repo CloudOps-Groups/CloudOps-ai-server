@@ -83,6 +83,7 @@ class KubernetesMCPAdapter:
 
         return await self.client.list_tools()
 
+
     async def execute(
         self,
         tool_name: str,
@@ -95,23 +96,24 @@ class KubernetesMCPAdapter:
 
         arguments = dict(arguments)
 
-        # Apply the user's default namespace only when:
-        # 1. A namespace is configured.
-        # 2. The MCP tool accepts a namespace argument.
-        # 3. The model did not provide one.
-        #
-        # Cluster-scoped tools remain unaffected.
+        print("K8S CONFIGURED NAMESPACE:", repr(self.namespace))
+        print("K8S TOOL ARGUMENTS BEFORE INJECTION:", arguments)
+
+        # Inject configured namespace if the model
+        # has not explicitly provided one.
         if (
             self.namespace
             and "namespace" not in arguments
-            and tool_name in self._namespace_aware_tools
         ):
             arguments["namespace"] = self.namespace
+
+        print("K8S TOOL ARGUMENTS AFTER INJECTION:", arguments)
 
         return await self.client.call_tool(
             tool_name,
             arguments,
         )
+
 
     @property
     def _namespace_aware_tools(self) -> set[str]:

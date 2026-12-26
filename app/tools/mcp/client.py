@@ -5,6 +5,11 @@ import httpx2
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
+from app.config import (
+    MCP_CONNECT_TIMEOUT_SECONDS,
+    MCP_READ_TIMEOUT_SECONDS,
+)
+
 
 class MCPClient:
     def __init__(
@@ -24,8 +29,8 @@ class MCPClient:
         http_client = httpx2.AsyncClient(
             headers=self.headers,
             timeout=httpx2.Timeout(
-                30.0,
-                read=300.0,
+                MCP_CONNECT_TIMEOUT_SECONDS,
+                read=MCP_READ_TIMEOUT_SECONDS,
             ),
         )
 

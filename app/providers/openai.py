@@ -2,6 +2,7 @@ import json
 
 from openai import AsyncOpenAI, APIStatusError
 
+from app.config import OPENAI_DEFAULT_MODEL
 from .base import (
     AIProvider,
     AIResponse,
@@ -28,7 +29,7 @@ class OpenAIProvider(AIProvider):
 
         try:
             request: dict = {
-                "model": model or "gpt-4.1-mini",
+                "model": model or OPENAI_DEFAULT_MODEL,
                 "messages": messages,
             }
 

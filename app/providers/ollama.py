@@ -1,11 +1,67 @@
+import ipaddress
+from urllib.parse import urlsplit
+
 import httpx
 
+from app.config import (
+    OLLAMA_CHAT_CONNECT_TIMEOUT_SECONDS,
+    OLLAMA_CHAT_POOL_TIMEOUT_SECONDS,
+    OLLAMA_CHAT_READ_TIMEOUT_SECONDS,
+    OLLAMA_CHAT_WRITE_TIMEOUT_SECONDS,
+    OLLAMA_DEFAULT_MODEL,
+    OLLAMA_DISCOVERY_CONNECT_TIMEOUT_SECONDS,
+    OLLAMA_DISCOVERY_POOL_TIMEOUT_SECONDS,
+    OLLAMA_DISCOVERY_READ_TIMEOUT_SECONDS,
+    OLLAMA_DISCOVERY_WRITE_TIMEOUT_SECONDS,
+)
 from .base import (
     AIProvider,
     AIResponse,
     ProviderErrorType,
     ToolCall,
 )
+
+
+async def _get_validated_base_url(value: str | None) -> str:
+    if not value:
+        raise ValueError(
+            "Ollama HTTPS base URL is not configured"
+        )
+
+    try:
+        parsed = urlsplit(value)
+        hostname = parsed.hostname.lower() if parsed.hostname else None
+        port = parsed.port
+    except ValueError as error:
+        raise ValueError("Invalid Ollama HTTPS base URL") from error
+
+    if (
+        parsed.scheme != "https"
+        or not hostname
+        or parsed.username
+        or parsed.password
+        or (port is not None and port != 443)
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+        or "." not in hostname
+        or hostname == "localhost"
+        or hostname.endswith((".localhost", ".local", ".internal"))
+    ):
+        raise ValueError(
+            "Ollama requires a public HTTPS base URL without a path"
+        )
+
+    try:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        pass
+    else:
+        raise ValueError(
+            "Ollama URL must use a public hostname, not an IP address"
+        )
+
+    return f"https://{hostname}" + (":443" if port == 443 else "")
 
 
 class OllamaProvider(AIProvider):
@@ -17,7 +73,8 @@ class OllamaProvider(AIProvider):
         api_key: str | None = None,
         tools: list[dict] | None = None,
     ) -> AIResponse:
-        selected_model = model or "qwen3"
+        base_url = await _get_validated_base_url(api_key)
+        selected_model = model or OLLAMA_DEFAULT_MODEL
 
         payload: dict = {
             "model": selected_model,
@@ -28,20 +85,11 @@ class OllamaProvider(AIProvider):
         if tools:
             payload["tools"] = tools
 
-        # Ollama may take several minutes to generate a response,
-        # especially when running large models locally.
-        #
-        # We therefore use:
-        # - finite connection/write/pool timeouts
-        # - unlimited read timeout
-        #
-        # This prevents CloudOps from treating a slow model
-        # generation as an unavailable Ollama server.
         timeout = httpx.Timeout(
-            connect=30.0,
-            read=None,
-            write=30.0,
-            pool=30.0,
+            connect=OLLAMA_CHAT_CONNECT_TIMEOUT_SECONDS,
+            read=OLLAMA_CHAT_READ_TIMEOUT_SECONDS,
+            write=OLLAMA_CHAT_WRITE_TIMEOUT_SECONDS,
+            pool=OLLAMA_CHAT_POOL_TIMEOUT_SECONDS,
         )
 
         try:
@@ -49,7 +97,7 @@ class OllamaProvider(AIProvider):
                 timeout=timeout,
             ) as client:
                 response = await client.post(
-                    "http://localhost:11434/api/chat",
+                    f"{base_url}/api/chat",
                     json=payload,
                 )
 
@@ -122,17 +170,19 @@ class OllamaProvider(AIProvider):
         self,
         api_key: str | None = None,
     ) -> list[dict]:
+        base_url = await _get_validated_base_url(api_key)
+
         try:
             async with httpx.AsyncClient(
                 timeout=httpx.Timeout(
-                    connect=5.0,
-                    read=5.0,
-                    write=5.0,
-                    pool=5.0,
+                    connect=OLLAMA_DISCOVERY_CONNECT_TIMEOUT_SECONDS,
+                    read=OLLAMA_DISCOVERY_READ_TIMEOUT_SECONDS,
+                    write=OLLAMA_DISCOVERY_WRITE_TIMEOUT_SECONDS,
+                    pool=OLLAMA_DISCOVERY_POOL_TIMEOUT_SECONDS,
                 ),
             ) as client:
                 response = await client.get(
-                    "http://localhost:11434/api/tags",
+                    f"{base_url}/api/tags",
                 )
 
                 response.raise_for_status()

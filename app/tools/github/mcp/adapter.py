@@ -1,10 +1,7 @@
 from typing import Any
 
-from mcp import Client
+from app.config import get_github_mcp_url
 from app.tools.mcp.client import MCPClient
-
-
-GITHUB_MCP_URL = "https://api.githubcopilot.com/mcp/"
 
 
 class GitHubMCPAdapter:
@@ -27,8 +24,10 @@ class GitHubMCPAdapter:
                 "GitHub personal access token is required"
             )
 
+        github_mcp_url = get_github_mcp_url()
+
         self.client = MCPClient(
-            url=GITHUB_MCP_URL,
+            url=github_mcp_url,
             headers={
                 "Authorization": f"Bearer {token}",
             },

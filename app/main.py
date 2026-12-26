@@ -5,6 +5,7 @@ import traceback
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
+from app.config import MAX_TOOL_ROUNDS
 from app.providers import (
     get_provider,
     get_provider_metadata,
@@ -28,15 +29,13 @@ app.include_router(context_router)
 discover_integrations()
 
 
-MAX_TOOL_ROUNDS = 10
-
-
 class ChatRequest(BaseModel):
     userId: str
     message: str
     provider: str | None = None
     model: str | None = None
     api_key: str | None = None
+    ollama_base_url: str | None = None
 
     tool_credentials: dict[
         str,
@@ -52,6 +51,7 @@ class TitleRequest(BaseModel):
     provider: str | None = None
     model: str | None = None
     api_key: str | None = None
+    ollama_base_url: str | None = None
 
 
 @app.get("/health")
@@ -75,11 +75,14 @@ async def get_models(
     authorization: str | None = Header(
         default=None
     ),
+    x_ollama_base_url: str | None = Header(
+        default=None
+    ),
 ):
     try:
-        api_key = None
+        api_key = x_ollama_base_url if provider_name == "ollama" else None
 
-        if authorization and authorization.startswith(
+        if provider_name != "ollama" and authorization and authorization.startswith(
             "Bearer "
         ):
             api_key = authorization[7:]
@@ -122,6 +125,10 @@ async def chat(request: ChatRequest):
         provider = get_provider(
             request.provider
         )
+        provider_api_key = request.api_key
+
+        if (request.provider or "ollama") == "ollama":
+            provider_api_key = request.ollama_base_url
 
         # ==================================================
         # STAGE 1
@@ -142,7 +149,7 @@ async def chat(request: ChatRequest):
                 message=request.message,
                 integrations=integration_catalog,
                 model=request.model,
-                api_key=request.api_key,
+                api_key=provider_api_key,
             )
         )
 
@@ -213,7 +220,7 @@ async def chat(request: ChatRequest):
             response = await provider.chat(
                 messages=messages,
                 model=request.model,
-                api_key=request.api_key,
+                api_key=provider_api_key,
                 tools=None,
             )
 
@@ -246,7 +253,7 @@ async def chat(request: ChatRequest):
             message=request.message,
             tools=tools,
             model=request.model,
-            api_key=request.api_key,
+            api_key=provider_api_key,
         )
 
         print(
@@ -284,7 +291,7 @@ async def chat(request: ChatRequest):
             response = await provider.chat(
                 messages=messages,
                 model=request.model,
-                api_key=request.api_key,
+                api_key=provider_api_key,
                 tools=model_tools or None,
             )
 
@@ -417,6 +424,10 @@ async def generate_title(
         provider = get_provider(
             request.provider
         )
+        provider_api_key = request.api_key
+
+        if (request.provider or "ollama") == "ollama":
+            provider_api_key = request.ollama_base_url
 
         prompt = f"""
 Generate a short, meaningful title for a chat based on the user's first message.
@@ -436,7 +447,7 @@ User message:
         title = await provider.generate(
             message=prompt,
             model=request.model,
-            api_key=request.api_key,
+            api_key=provider_api_key,
         )
 
         return {

@@ -3,6 +3,7 @@ import json
 from google import genai
 from google.genai import types
 
+from app.config import GEMINI_DEFAULT_MODEL
 from .base import (
     AIProvider,
     AIResponse,
@@ -153,7 +154,7 @@ class GeminiProvider(AIProvider):
 
         try:
             response = await client.aio.models.generate_content(
-                model=model or "gemini-2.5-flash",
+                model=model or GEMINI_DEFAULT_MODEL,
                 contents=contents,
                 config=config,
             )

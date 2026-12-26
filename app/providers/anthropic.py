@@ -2,6 +2,7 @@ import json
 
 from anthropic import AsyncAnthropic, APIStatusError
 
+from app.config import ANTHROPIC_DEFAULT_MODEL, ANTHROPIC_MAX_TOKENS
 from .base import (
     AIProvider,
     AIResponse,
@@ -120,8 +121,8 @@ class AnthropicProvider(AIProvider):
 
         try:
             request: dict = {
-                "model": model or "claude-sonnet-4-5",
-                "max_tokens": 4096,
+                "model": model or ANTHROPIC_DEFAULT_MODEL,
+                "max_tokens": ANTHROPIC_MAX_TOKENS,
                 "messages": anthropic_messages,
             }
 

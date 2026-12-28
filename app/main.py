@@ -1,14 +1,24 @@
-from aiohttp import request
+import asyncio
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 import json
 import traceback
 
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.config import MAX_TOOL_ROUNDS
 from app.providers import (
     get_provider,
     get_provider_metadata,
+)
+from app.providers.base import (
+    AIProvider,
+    AIResponse,
+    StreamFinal,
+    StreamText,
+    ToolCall,
 )
 from app.tools.loader import discover_integrations
 from app.tools.manager import (
@@ -52,6 +62,19 @@ class TitleRequest(BaseModel):
     model: str | None = None
     api_key: str | None = None
     ollama_base_url: str | None = None
+
+
+@dataclass
+class PreparedChat:
+    provider: AIProvider
+    provider_api_key: str | None
+    messages: list[dict]
+    model: str | None
+    user_id: str
+    selected_integrations: list
+    selected_tools: list
+    model_tools: list
+    connections: list = field(default_factory=list)
 
 
 @app.get("/health")
@@ -115,119 +138,126 @@ async def get_models(
         }
 
 
-@app.post("/api/chat")
-async def chat(request: ChatRequest):
-    tools = []
-    selected_tools = []
-    connections = []
+def _log_ai_error(error: Exception) -> None:
+    print("\n========== CLOUDOPS AI ERROR ==========")
+    print(f"Error type: {type(error).__name__}")
+    print(f"Error message: {error!r}")
+
+    traceback.print_exception(
+        type(error),
+        error,
+        error.__traceback__,
+    )
+
+    print("=======================================\n")
+
+
+def _build_user_content(request: ChatRequest) -> str:
+    context_text = ""
+
+    if request.context:
+        print("RETRIEVED CONTEXT:", request.context)
+
+        context_parts = []
+
+        for item in request.context:
+            content = item.get("content", "")
+            if not content:
+                continue
+
+            metadata = item.get("metadata", {}) or {}
+            role = metadata.get("role", "unknown")
+
+            if role == "user":
+                label = "USER"
+            elif role == "assistant":
+                label = "ASSISTANT"
+            else:
+                label = "CONTEXT"
+
+            context_parts.append(
+                f"[{label}]\n{content}"
+            )
+
+        context_text = "\n\n".join(context_parts)
+
+    if not context_text:
+        return request.message
+
+    return (
+        "Relevant context from this conversation is provided below.\n\n"
+        "Important rules:\n"
+        "- Treat statements labeled [USER] as statements made by the user.\n"
+        "- Treat statements labeled [ASSISTANT] as previous assistant responses, "
+        "which may be incorrect and must not be treated as authoritative facts.\n"
+        "- Use the relevant [USER] information to answer the current request.\n\n"
+        f"{context_text}\n\n"
+        "Current user request:\n\n"
+        f"{request.message}"
+    )
+
+
+async def _prepare_chat(
+    request: ChatRequest,
+) -> PreparedChat:
+    provider = get_provider(
+        request.provider
+    )
+    provider_api_key = request.api_key
+
+    if (request.provider or "ollama") == "ollama":
+        provider_api_key = request.ollama_base_url
+
+    # ==================================================
+    # STAGE 1
+    # Select relevant integration(s)
+    # ==================================================
+
+    integration_catalog = (
+        get_user_integration_catalog(
+            tool_credentials=(
+                request.tool_credentials
+            ),
+        )
+    )
+
+    selected_integrations = (
+        await select_integrations(
+            provider=provider,
+            message=request.message,
+            integrations=integration_catalog,
+            model=request.model,
+            api_key=provider_api_key,
+        )
+    )
+
+    print(
+        "Stage 1 selected integrations:",
+        selected_integrations,
+    )
+
+    messages: list[dict] = [
+        {
+            "role": "user",
+            "content": _build_user_content(request),
+        }
+    ]
+
+    if not selected_integrations:
+        return PreparedChat(
+            provider=provider,
+            provider_api_key=provider_api_key,
+            messages=messages,
+            model=request.model,
+            user_id=request.userId,
+            selected_integrations=[],
+            selected_tools=[],
+            model_tools=[],
+        )
+
+    connections: list = []
 
     try:
-        provider = get_provider(
-            request.provider
-        )
-        provider_api_key = request.api_key
-
-        if (request.provider or "ollama") == "ollama":
-            provider_api_key = request.ollama_base_url
-
-        # ==================================================
-        # STAGE 1
-        # Select relevant integration(s)
-        # ==================================================
-
-        integration_catalog = (
-            get_user_integration_catalog(
-                tool_credentials=(
-                    request.tool_credentials
-                ),
-            )
-        )
-
-        selected_integrations = (
-            await select_integrations(
-                provider=provider,
-                message=request.message,
-                integrations=integration_catalog,
-                model=request.model,
-                api_key=provider_api_key,
-            )
-        )
-
-        print(
-            "Stage 1 selected integrations:",
-            selected_integrations,
-        )
-
-        # ==================================================
-        # Context
-        # ==================================================
-
-        context_text = ""
-
-        if request.context:
-            print("RETRIEVED CONTEXT:", request.context)
-
-            context_parts = []
-
-            for item in request.context:
-                content = item.get("content", "")
-                if not content:
-                    continue
-
-                metadata = item.get("metadata", {}) or {}
-                role = metadata.get("role", "unknown")
-
-                if role == "user":
-                    label = "USER"
-                elif role == "assistant":
-                    label = "ASSISTANT"
-                else:
-                    label = "CONTEXT"
-
-                context_parts.append(
-                    f"[{label}]\n{content}"
-                )
-
-            context_text = "\n\n".join(context_parts)
-
-        user_content = request.message
-
-        if context_text:
-            user_content = (
-                "Relevant context from this conversation is provided below.\n\n"
-                "Important rules:\n"
-                "- Treat statements labeled [USER] as statements made by the user.\n"
-                "- Treat statements labeled [ASSISTANT] as previous assistant responses, "
-                "which may be incorrect and must not be treated as authoritative facts.\n"
-                "- Use the relevant [USER] information to answer the current request.\n\n"
-                f"{context_text}\n\n"
-                "Current user request:\n\n"
-                f"{request.message}"
-            )
-
-        messages: list[dict] = [
-            {
-                "role": "user",
-                "content": user_content,
-            }
-        ]
-
-        # ==================================================
-        # No integration required
-        # ==================================================
-
-        if not selected_integrations:
-            response = await provider.chat(
-                messages=messages,
-                model=request.model,
-                api_key=provider_api_key,
-                tools=None,
-            )
-
-            return {
-                "response": response.content,
-            }
-
         # ==================================================
         # Discover ONLY selected integration(s)
         # ==================================================
@@ -283,16 +313,108 @@ async def chat(request: ChatRequest):
             selected_tools
         )
 
+    except BaseException:
+        await close_user_tools(connections)
+        raise
+
+    return PreparedChat(
+        provider=provider,
+        provider_api_key=provider_api_key,
+        messages=messages,
+        model=request.model,
+        user_id=request.userId,
+        selected_integrations=selected_integrations,
+        selected_tools=selected_tools,
+        model_tools=model_tools,
+        connections=connections,
+    )
+
+
+def _assistant_tool_message(
+    response: AIResponse,
+) -> dict:
+    assistant_tool_calls = []
+
+    for tool_call in response.tool_calls:
+        assistant_tool_call = {
+            "id": tool_call.id,
+            "type": "function",
+            "function": {
+                "name": tool_call.name,
+                "arguments": json.dumps(
+                    tool_call.arguments
+                ),
+            },
+        }
+
+        # Preserve provider-specific metadata such
+        # as Gemini's thought_signature.
+        if tool_call.metadata:
+            assistant_tool_call["metadata"] = (
+                tool_call.metadata
+            )
+
+        assistant_tool_calls.append(
+            assistant_tool_call
+        )
+
+    return {
+        "role": "assistant",
+        "content": response.content,
+        "tool_calls": assistant_tool_calls,
+    }
+
+
+async def _execute_tool_call(
+    tool_call: ToolCall,
+    selected_tools,
+    user_id: str,
+):
+    return await execute_tool(
+        tool_id=_resolve_tool_id(
+            selected_tools,
+            tool_call.name,
+        ),
+        arguments=tool_call.arguments,
+        user_id=user_id,
+        tools=selected_tools,
+    )
+
+
+@app.post("/api/chat")
+async def chat(request: ChatRequest):
+    connections = []
+
+    try:
+        prepared = await _prepare_chat(request)
+        connections = prepared.connections
+
+        # ==================================================
+        # No integration required
+        # ==================================================
+
+        if not prepared.selected_integrations:
+            response = await prepared.provider.chat(
+                messages=prepared.messages,
+                model=prepared.model,
+                api_key=prepared.provider_api_key,
+                tools=None,
+            )
+
+            return {
+                "response": response.content,
+            }
+
         # ==================================================
         # Tool-calling loop
         # ==================================================
 
         for _ in range(MAX_TOOL_ROUNDS):
-            response = await provider.chat(
-                messages=messages,
-                model=request.model,
-                api_key=provider_api_key,
-                tools=model_tools or None,
+            response = await prepared.provider.chat(
+                messages=prepared.messages,
+                model=prepared.model,
+                api_key=prepared.provider_api_key,
+                tools=prepared.model_tools or None,
             )
 
             if not response.tool_calls:
@@ -300,51 +422,18 @@ async def chat(request: ChatRequest):
                     "response": response.content,
                 }
 
-            assistant_tool_calls = []
-
-            for tool_call in response.tool_calls:
-                assistant_tool_call = {
-                    "id": tool_call.id,
-                    "type": "function",
-                    "function": {
-                        "name": tool_call.name,
-                        "arguments": json.dumps(
-                            tool_call.arguments
-                        ),
-                    },
-                }
-
-                # Preserve provider-specific metadata such
-                # as Gemini's thought_signature.
-                if tool_call.metadata:
-                    assistant_tool_call[
-                        "metadata"
-                    ] = tool_call.metadata
-
-                assistant_tool_calls.append(
-                    assistant_tool_call
-                )
-
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": response.content,
-                    "tool_calls": assistant_tool_calls,
-                }
+            prepared.messages.append(
+                _assistant_tool_message(response)
             )
 
             for tool_call in response.tool_calls:
-                result = await execute_tool(
-                    tool_id=_resolve_tool_id(
-                        selected_tools,
-                        tool_call.name,
-                    ),
-                    arguments=tool_call.arguments,
-                    user_id=request.userId,
-                    tools=selected_tools,
+                result = await _execute_tool_call(
+                    tool_call,
+                    prepared.selected_tools,
+                    prepared.user_id,
                 )
 
-                messages.append(
+                prepared.messages.append(
                     {
                         "role": "tool",
                         "tool_call_id": tool_call.id,
@@ -374,17 +463,7 @@ async def chat(request: ChatRequest):
         raise
 
     except Exception as error:
-        print("\n========== CLOUDOPS AI ERROR ==========")
-        print(f"Error type: {type(error).__name__}")
-        print(f"Error message: {error!r}")
-
-        traceback.print_exception(
-            type(error),
-            error,
-            error.__traceback__,
-        )
-
-        print("=======================================\n")
+        _log_ai_error(error)
 
         raise HTTPException(
             status_code=502,
@@ -395,6 +474,196 @@ async def chat(request: ChatRequest):
         await close_user_tools(
             connections
         )
+
+
+def _sse_event(payload: dict) -> str:
+    return f"data: {json.dumps(payload, default=str)}\n\n"
+
+
+async def _stream_chat_events(
+    prepared: PreparedChat,
+) -> AsyncIterator[str]:
+    try:
+        if not prepared.selected_integrations:
+            async for event in prepared.provider.stream_chat(
+                messages=prepared.messages,
+                model=prepared.model,
+                api_key=prepared.provider_api_key,
+                tools=None,
+            ):
+                if isinstance(event, StreamText):
+                    yield _sse_event(
+                        {
+                            "type": "token",
+                            "content": event.text,
+                        }
+                    )
+                elif isinstance(event, StreamFinal):
+                    yield _sse_event(
+                        {
+                            "type": "done",
+                            "response": event.response.content,
+                        }
+                    )
+            return
+
+        for _ in range(MAX_TOOL_ROUNDS):
+            final_response: AIResponse | None = None
+
+            async for event in prepared.provider.stream_chat(
+                messages=prepared.messages,
+                model=prepared.model,
+                api_key=prepared.provider_api_key,
+                tools=prepared.model_tools or None,
+            ):
+                if isinstance(event, StreamText):
+                    yield _sse_event(
+                        {
+                            "type": "token",
+                            "content": event.text,
+                        }
+                    )
+                elif isinstance(event, StreamFinal):
+                    final_response = event.response
+
+            if final_response is None:
+                raise RuntimeError(
+                    "AI provider stream ended without a final response"
+                )
+
+            if not final_response.tool_calls:
+                yield _sse_event(
+                    {
+                        "type": "done",
+                        "response": final_response.content,
+                    }
+                )
+                return
+
+            prepared.messages.append(
+                _assistant_tool_message(final_response)
+            )
+
+            for tool_call in final_response.tool_calls:
+                yield _sse_event(
+                    {
+                        "type": "tool_start",
+                        "id": tool_call.id,
+                        "name": tool_call.name,
+                    }
+                )
+
+                try:
+                    result = await _execute_tool_call(
+                        tool_call,
+                        prepared.selected_tools,
+                        prepared.user_id,
+                    )
+                except Exception:
+                    yield _sse_event(
+                        {
+                            "type": "tool_result",
+                            "id": tool_call.id,
+                            "name": tool_call.name,
+                            "ok": False,
+                        }
+                    )
+                    raise
+
+                yield _sse_event(
+                    {
+                        "type": "tool_result",
+                        "id": tool_call.id,
+                        "name": tool_call.name,
+                        "ok": True,
+                    }
+                )
+
+                prepared.messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tool_call.id,
+                        "name": tool_call.name,
+                        "content": json.dumps(
+                            result,
+                            default=str,
+                        ),
+                    }
+                )
+
+        yield _sse_event(
+            {
+                "type": "error",
+                "message": (
+                    "AI tool-calling loop exceeded "
+                    f"{MAX_TOOL_ROUNDS} rounds"
+                ),
+            }
+        )
+
+    except asyncio.CancelledError:
+        raise
+
+    except HTTPException as error:
+        yield _sse_event(
+            {
+                "type": "error",
+                "message": str(error.detail),
+            }
+        )
+
+    except ValueError as error:
+        yield _sse_event(
+            {
+                "type": "error",
+                "message": str(error),
+            }
+        )
+
+    except Exception as error:
+        _log_ai_error(error)
+
+        yield _sse_event(
+            {
+                "type": "error",
+                "message": f"AI request failed: {type(error).__name__}",
+            }
+        )
+
+    finally:
+        await close_user_tools(
+            prepared.connections
+        )
+
+
+@app.post("/api/chat/stream")
+async def chat_stream(request: ChatRequest):
+    try:
+        prepared = await _prepare_chat(request)
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error),
+        )
+    except HTTPException:
+        raise
+    except Exception as error:
+        _log_ai_error(error)
+
+        raise HTTPException(
+            status_code=502,
+            detail=f"AI request failed: {type(error).__name__}",
+        )
+
+    return StreamingResponse(
+        _stream_chat_events(prepared),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 def _resolve_tool_id(

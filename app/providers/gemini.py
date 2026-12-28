@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 import json
 
 from google import genai
@@ -8,8 +9,223 @@ from .base import (
     AIProvider,
     AIResponse,
     ProviderErrorType,
+    StreamEvent,
+    StreamFinal,
+    StreamText,
     ToolCall,
 )
+
+
+def _build_contents(messages: list[dict]) -> list[dict]:
+    contents: list[dict] = []
+
+    for message in messages:
+        role = message["role"]
+
+        if role == "user":
+            contents.append(
+                {
+                    "role": "user",
+                    "parts": [
+                        {
+                            "text": message.get(
+                                "content",
+                                "",
+                            )
+                        }
+                    ],
+                }
+            )
+
+        elif role == "assistant":
+            parts: list[dict] = []
+
+            if message.get("content"):
+                parts.append(
+                    {
+                        "text": message["content"]
+                    }
+                )
+
+            for call in message.get(
+                "tool_calls",
+                [],
+            ):
+                function_call = {
+                    "name": call[
+                        "function"
+                    ]["name"],
+                    "args": json.loads(
+                        call[
+                            "function"
+                        ]["arguments"]
+                    ),
+                }
+
+                thought_signature = call.get("metadata", {}).get("thought_signature")
+
+                part = {"function_call": function_call}
+
+                if thought_signature:
+                    part["thought_signature"] = thought_signature
+
+                parts.append(part)
+
+            contents.append(
+                {
+                    "role": "model",
+                    "parts": parts,
+                }
+            )
+
+        elif role == "tool":
+            contents.append(
+                {
+                    "role": "user",
+                    "parts": [
+                        {
+                            "function_response": {
+                                "name": message[
+                                    "name"
+                                ],
+                                "response": {
+                                    "result": json.loads(
+                                        message[
+                                            "content"
+                                        ]
+                                    )
+                                },
+                            }
+                        }
+                    ],
+                }
+            )
+
+    return contents
+
+
+def _build_config(
+    tools: list[dict] | None,
+) -> types.GenerateContentConfig | None:
+    declarations: list[
+        types.FunctionDeclaration
+    ] = []
+
+    for tool in tools or []:
+        function = tool.get(
+            "function",
+            {},
+        )
+
+        declarations.append(
+            types.FunctionDeclaration(
+                name=function["name"],
+                description=function.get(
+                    "description",
+                    "",
+                ),
+                parameters_json_schema=function.get(
+                    "parameters",
+                    {
+                        "type": "object",
+                        "properties": {},
+                    },
+                ),
+            )
+        )
+
+    if not declarations:
+        return None
+
+    return types.GenerateContentConfig(
+        tools=[
+            types.Tool(
+                function_declarations=declarations
+            )
+        ]
+    )
+
+
+def _translate_chat_error(error: Exception) -> ValueError:
+    error_message = str(error).lower()
+
+    if (
+        "401" in error_message
+        or "unauthorized" in error_message
+    ):
+        return ValueError(
+            f"{ProviderErrorType.INVALID_API_KEY.value}: "
+            "Gemini API key is invalid or unauthorized"
+        )
+
+    if (
+        "403" in error_message
+        or "permission" in error_message
+    ):
+        return ValueError(
+            f"{ProviderErrorType.ACCESS_DENIED.value}: "
+            "Access to the Gemini model was denied"
+        )
+
+    if (
+        "429" in error_message
+        or "quota" in error_message
+    ):
+        return ValueError(
+            f"{ProviderErrorType.RATE_LIMIT.value}: "
+            "Gemini rate limit or quota exceeded"
+        )
+
+    if (
+        "404" in error_message
+        or "not found" in error_message
+    ):
+        return ValueError(
+            f"{ProviderErrorType.MODEL_NOT_FOUND.value}: "
+            "The selected Gemini model was not found or is unavailable"
+        )
+
+    print(
+        "Gemini API error:",
+        repr(error),
+    )
+
+    return ValueError(
+        f"{ProviderErrorType.UNKNOWN.value}: "
+        f"Gemini request failed: {error}"
+    )
+
+
+def _tool_call_from_part(
+    part,
+    index: int,
+) -> ToolCall | None:
+    function_call = getattr(
+        part,
+        "function_call",
+        None,
+    )
+
+    if not function_call:
+        return None
+
+    metadata: dict = {}
+
+    thought_signature = getattr(
+        part,
+        "thought_signature",
+        None,
+    )
+
+    if thought_signature:
+        metadata["thought_signature"] = thought_signature
+
+    return ToolCall(
+        id=f"gemini-call-{index}",
+        name=function_call.name,
+        arguments=dict(function_call.args),
+        metadata=metadata,
+    )
 
 
 class GeminiProvider(AIProvider):
@@ -30,127 +246,8 @@ class GeminiProvider(AIProvider):
             api_key=api_key
         )
 
-        contents: list[dict] = []
-
-        for message in messages:
-            role = message["role"]
-
-            if role == "user":
-                contents.append(
-                    {
-                        "role": "user",
-                        "parts": [
-                            {
-                                "text": message.get(
-                                    "content",
-                                    "",
-                                )
-                            }
-                        ],
-                    }
-                )
-
-            elif role == "assistant":
-                parts: list[dict] = []
-
-                if message.get("content"):
-                    parts.append(
-                        {
-                            "text": message["content"]
-                        }
-                    )
-
-                for call in message.get(
-                    "tool_calls",
-                    [],
-                ):
-                    function_call = {
-                        "name": call[
-                            "function"
-                        ]["name"],
-                        "args": json.loads(
-                            call[
-                                "function"
-                            ]["arguments"]
-                        ),
-                    }
-
-                    thought_signature = call.get("metadata", {}).get("thought_signature")
-
-                    part = {"function_call": function_call}
-
-                    if thought_signature:
-                        part["thought_signature"] = thought_signature
-
-                    parts.append(part)
-
-                contents.append(
-                    {
-                        "role": "model",
-                        "parts": parts,
-                    }
-                )
-
-            elif role == "tool":
-                contents.append(
-                    {
-                        "role": "user",
-                        "parts": [
-                            {
-                                "function_response": {
-                                    "name": message[
-                                        "name"
-                                    ],
-                                    "response": {
-                                        "result": json.loads(
-                                            message[
-                                                "content"
-                                            ]
-                                        )
-                                    },
-                                }
-                            }
-                        ],
-                    }
-                )
-
-        declarations: list[
-            types.FunctionDeclaration
-        ] = []
-
-        for tool in tools or []:
-            function = tool.get(
-                "function",
-                {},
-            )
-
-            declarations.append(
-                types.FunctionDeclaration(
-                    name=function["name"],
-                    description=function.get(
-                        "description",
-                        "",
-                    ),
-                    parameters_json_schema=function.get(
-                        "parameters",
-                        {
-                            "type": "object",
-                            "properties": {},
-                        },
-                    ),
-                )
-            )
-
-        config = None
-
-        if declarations:
-            config = types.GenerateContentConfig(
-                tools=[
-                    types.Tool(
-                        function_declarations=declarations
-                    )
-                ]
-            )
+        contents = _build_contents(messages)
+        config = _build_config(tools)
 
         try:
             response = await client.aio.models.generate_content(
@@ -180,39 +277,13 @@ class GeminiProvider(AIProvider):
                             part.text
                         )
 
-                    function_call = getattr(
+                    tool_call = _tool_call_from_part(
                         part,
-                        "function_call",
-                        None,
+                        len(tool_calls),
                     )
 
-                    if function_call:
-                        metadata: dict = {}
-
-                        thought_signature = getattr(
-                            part,
-                            "thought_signature",
-                            None,
-                        )
-
-                        if thought_signature:
-                            metadata[
-                                "thought_signature"
-                            ] = thought_signature
-
-                        tool_calls.append(
-                            ToolCall(
-                                id=(
-                                    f"gemini-call-"
-                                    f"{len(tool_calls)}"
-                                ),
-                                name=function_call.name,
-                                arguments=dict(
-                                    function_call.args
-                                ),
-                                metadata=metadata,
-                            )
-                        )
+                    if tool_call:
+                        tool_calls.append(tool_call)
 
             return AIResponse(
                 content="".join(text_parts),
@@ -220,53 +291,77 @@ class GeminiProvider(AIProvider):
             )
 
         except Exception as error:
-            error_message = str(error).lower()
+            raise _translate_chat_error(error) from error
 
-            if (
-                "401" in error_message
-                or "unauthorized" in error_message
-            ):
-                raise ValueError(
-                    f"{ProviderErrorType.INVALID_API_KEY.value}: "
-                    "Gemini API key is invalid or unauthorized"
-                )
-
-            if (
-                "403" in error_message
-                or "permission" in error_message
-            ):
-                raise ValueError(
-                    f"{ProviderErrorType.ACCESS_DENIED.value}: "
-                    "Access to the Gemini model was denied"
-                )
-
-            if (
-                "429" in error_message
-                or "quota" in error_message
-            ):
-                raise ValueError(
-                    f"{ProviderErrorType.RATE_LIMIT.value}: "
-                    "Gemini rate limit or quota exceeded"
-                )
-
-            if (
-                "404" in error_message
-                or "not found" in error_message
-            ):
-                raise ValueError(
-                    f"{ProviderErrorType.MODEL_NOT_FOUND.value}: "
-                    "The selected Gemini model was not found or is unavailable"
-                )
-
-            print(
-                "Gemini API error:",
-                repr(error),
-            )
-
+    async def stream_chat(
+        self,
+        messages: list[dict],
+        model: str | None = None,
+        api_key: str | None = None,
+        tools: list[dict] | None = None,
+    ) -> AsyncIterator[StreamEvent]:
+        if not api_key:
             raise ValueError(
-                f"{ProviderErrorType.UNKNOWN.value}: "
-                f"Gemini request failed: {error}"
+                "Gemini API key is required"
             )
+
+        client = genai.Client(
+            api_key=api_key
+        )
+
+        contents = _build_contents(messages)
+        config = _build_config(tools)
+        text_parts: list[str] = []
+        tool_calls: list[ToolCall] = []
+
+        try:
+            stream = await client.aio.models.generate_content_stream(
+                model=model or GEMINI_DEFAULT_MODEL,
+                contents=contents,
+                config=config,
+            )
+
+            async for chunk in stream:
+                candidates = (
+                    getattr(chunk, "candidates", None)
+                    or []
+                )
+
+                for candidate in candidates:
+                    content = getattr(
+                        candidate,
+                        "content",
+                        None,
+                    )
+                    parts = (
+                        getattr(content, "parts", None)
+                        or []
+                    )
+
+                    for part in parts:
+                        text = getattr(part, "text", None)
+
+                        if text:
+                            text_parts.append(text)
+                            yield StreamText(text)
+
+                        tool_call = _tool_call_from_part(
+                            part,
+                            len(tool_calls),
+                        )
+
+                        if tool_call:
+                            tool_calls.append(tool_call)
+
+        except Exception as error:
+            raise _translate_chat_error(error) from error
+
+        yield StreamFinal(
+            AIResponse(
+                content="".join(text_parts),
+                tool_calls=tool_calls,
+            )
+        )
 
     async def get_models(
         self,

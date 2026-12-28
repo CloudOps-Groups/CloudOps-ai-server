@@ -100,6 +100,7 @@ CloudOps AI Server sits strictly behind `CloudOps-backend` as an internal execut
   |    GET  /api/providers              -> static provider metadata   |
   |    GET  /api/models/{provider_name} -> provider.get_models()      |
   |    POST /api/chat                   -> 3-stage chat + tool loop   |
+  |    POST /api/chat/stream            -> SSE token/tool/done events |
   |    POST /api/title                  -> provider.generate()        |
   |    POST /api/context/embed          -> context/routes.py          |
   +----------+-----------------------+------------------------+-------+
@@ -402,10 +403,10 @@ Provides a uniform async contract across five LLM backends so the rest of the se
 - **Responsibility**: Communicates with a user-hosted Ollama instance over public HTTPS using `httpx.AsyncClient`.
 - **Key Functions & Class**:
   - `_get_validated_base_url(value) -> str`: Enforces `https`, public hostname (rejects IPs, `localhost`, `.localhost`, `.local`, `.internal`, missing dots), no credentials, no custom port (only omitted or `443`), no path (beyond `""`/`"/"`), no query, and no fragment.
-  - `OllamaProvider`: Sends non-streaming `POST {base_url}/api/chat` and `GET {base_url}/api/tags` using separate chat vs. discovery timeouts. Assigns synthetic `ollama-call-{index}` tool call IDs. Receives the base URL via the `api_key` parameter by convention.
+  - `OllamaProvider`: Sends `POST {base_url}/api/chat` (non-streaming for `chat()`, JSON-line streaming for `stream_chat()`) and `GET {base_url}/api/tags` using separate chat vs. discovery timeouts. Assigns synthetic `ollama-call-{index}` tool call IDs. Receives the base URL via the `api_key` parameter by convention.
 
 **`app/providers/openai.py`**
-- **Responsibility**: Wraps `AsyncOpenAI` for chat completions and model listing (`OpenAIProvider`). Passes OpenAI-style `messages` and `tools` directly; safely falls back to `{}` on invalid JSON in tool call arguments. Maps `APIStatusError` codes (`401`/`403`, `429`, `404`) to `ProviderErrorType`-prefixed `ValueError`s.
+- **Responsibility**: Wraps `AsyncOpenAI` for chat completions and model listing (`OpenAIProvider`). Passes OpenAI-style `messages` and `tools` directly; safely falls back to `{}` on invalid JSON in tool call arguments. `stream_chat()` uses `stream=True`, yields `StreamText` deltas, and reassembles tool-call fragments with `ToolCallAccumulator`. Maps `APIStatusError` codes (`401`/`403`, `429`, `404`) to `ProviderErrorType`-prefixed `ValueError`s.
 
 **`app/providers/anthropic.py`**
 - **Responsibility**: Wraps `AsyncAnthropic` (`AnthropicProvider`). Translates `tool` role messages into `user` messages containing `tool_result` blocks, assistant `tool_calls` into `tool_use` content blocks, and tool definitions into Anthropic's `input_schema` format. Sends `ANTHROPIC_MAX_TOKENS` on every chat request. Lists models with `display_name or id`.
@@ -497,6 +498,7 @@ Integration-specific differences:
 | `GET /api/providers` | `app/main.py` | Returns `PROVIDER_METADATA` list | — |
 | `GET /api/models/{provider_name}` | `app/main.py` | Discovers models; reads `X-Ollama-Base-Url` (Ollama) or `Authorization: Bearer ...` (others) | Returns HTTP `200` with `{"error": ...}` on `ValueError` or `Exception` |
 | `POST /api/chat` | `app/main.py` | Runs 3-stage MCP chat flow and tool-calling loop | `ValueError` -> `400`; loop overflow or unhandled error -> `502` |
+| `POST /api/chat/stream` | `app/main.py` | Same flow as `/api/chat`, streamed as SSE (`token`, `tool_start`, `tool_result`, `done`, `error` events) | Pre-stream setup errors -> `400`/`502` JSON; mid-stream failures -> `error` event |
 | `POST /api/title` | `app/main.py` | Generates a 3–6 word chat title via `provider.generate()` | `ValueError` -> `400`; unhandled error -> `502` |
 | `POST /api/context/embed` | `app/context/routes.py` | Generates Gemini embedding vector | `ValueError` -> `400`; unhandled error -> `502` |
 

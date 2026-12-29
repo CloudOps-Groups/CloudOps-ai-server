@@ -406,7 +406,7 @@ Provides a uniform async contract across five LLM backends so the rest of the se
   - `OllamaProvider`: Sends `POST {base_url}/api/chat` (non-streaming for `chat()`, JSON-line streaming for `stream_chat()`) and `GET {base_url}/api/tags` using separate chat vs. discovery timeouts. Assigns synthetic `ollama-call-{index}` tool call IDs. Receives the base URL via the `api_key` parameter by convention.
 
 **`app/providers/openai.py`**
-- **Responsibility**: Wraps `AsyncOpenAI` for chat completions and model listing (`OpenAIProvider`). Passes OpenAI-style `messages` and `tools` directly; safely falls back to `{}` on invalid JSON in tool call arguments. `stream_chat()` uses `stream=True`, yields `StreamText` deltas, and reassembles tool-call fragments with `ToolCallAccumulator`. Maps `APIStatusError` codes (`401`/`403`, `429`, `404`) to `ProviderErrorType`-prefixed `ValueError`s.
+- **Responsibility**: Wraps `AsyncOpenAI` for chat completions and model listing (`OpenAIProvider`). Passes OpenAI-style `messages` and `tools` directly; safely falls back to `{}` on invalid JSON in tool call arguments. `stream_chat()` uses `stream=True`, yields `StreamText` deltas, and reassembles tool-call fragments with `ToolCallAccumulator`. Honors optional `OPENAI_BASE_URL` for OpenAI-compatible endpoints such as OpenRouter. Maps `APIStatusError` codes (`401`/`403`, `429`, `404`) to `ProviderErrorType`-prefixed `ValueError`s.
 
 **`app/providers/anthropic.py`**
 - **Responsibility**: Wraps `AsyncAnthropic` (`AnthropicProvider`). Translates `tool` role messages into `user` messages containing `tool_result` blocks, assistant `tool_calls` into `tool_use` content blocks, and tool definitions into Anthropic's `input_schema` format. Sends `ANTHROPIC_MAX_TOKENS` on every chat request. Lists models with `display_name or id`.
@@ -574,6 +574,7 @@ Variables actively read by `app/config.py`:
 | `GITHUB_MCP_URL` | *(required when using GitHub)* | Valid HTTPS URL for GitHub's hosted MCP server (e.g., `https://api.githubcopilot.com/mcp/`) |
 | `OLLAMA_DEFAULT_MODEL` | `qwen3` | Fallback model when request omits `model` |
 | `OPENAI_DEFAULT_MODEL` | `gpt-4.1-mini` | Fallback OpenAI model |
+| `OPENAI_BASE_URL` | *(unset)* | Optional OpenAI-compatible base URL (e.g., `https://openrouter.ai/api/v1` to route the OpenAI provider through OpenRouter) |
 | `GROQ_DEFAULT_MODEL` | `openai/gpt-oss-20b` | Fallback Groq model |
 | `ANTHROPIC_DEFAULT_MODEL` | `claude-sonnet-4-5` | Fallback Anthropic model |
 | `GEMINI_DEFAULT_MODEL` | `gemini-2.5-flash` | Fallback Gemini model *(note: `.env.example` currently shows `gemini-3.5`)* |

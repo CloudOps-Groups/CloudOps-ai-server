@@ -586,9 +586,8 @@ def test_openai_provider_streams_text_and_tool_call_fragments(
                 raise StopAsyncIteration from error
 
     class FakeOpenAI:
-        def __init__(self, api_key=None, base_url=None):
+        def __init__(self, api_key=None):
             captured["api_key"] = api_key
-            captured["base_url"] = base_url
             self.chat = SimpleNamespace(
                 completions=SimpleNamespace(
                     create=self._create
@@ -641,51 +640,6 @@ def test_openai_provider_streams_text_and_tool_call_fragments(
     assert captured["request"]["stream"] is True
     assert captured["request"]["model"] == "gpt-test"
     assert captured["request"]["tools"]
-
-
-def test_openai_provider_honors_base_url_override(monkeypatch):
-    from app.providers import openai as openai_module
-    from app.providers.openai import OpenAIProvider
-
-    captured: dict = {}
-
-    class FakeOpenAI:
-        def __init__(self, api_key=None, base_url=None):
-            captured["api_key"] = api_key
-            captured["base_url"] = base_url
-            self.models = SimpleNamespace(list=self._list)
-
-        async def _list(self):
-            return SimpleNamespace(
-                data=[SimpleNamespace(id="openai/gpt-4o-mini")]
-            )
-
-    monkeypatch.setattr(
-        openai_module,
-        "OPENAI_BASE_URL",
-        "https://openrouter.ai/api/v1",
-    )
-    monkeypatch.setattr(
-        openai_module,
-        "AsyncOpenAI",
-        FakeOpenAI,
-    )
-
-    async def collect():
-        return await OpenAIProvider().get_models(
-            api_key="sk-or-test"
-        )
-
-    models = asyncio.run(collect())
-
-    assert captured["api_key"] == "sk-or-test"
-    assert captured["base_url"] == "https://openrouter.ai/api/v1"
-    assert models == [
-        {
-            "id": "openai/gpt-4o-mini",
-            "name": "openai/gpt-4o-mini",
-        }
-    ]
 
 
 def test_anthropic_provider_streams_text_and_tool_use(monkeypatch):

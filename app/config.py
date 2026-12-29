@@ -52,16 +52,6 @@ def _nonempty_string_setting(name: str, default: str) -> str:
     return value
 
 
-def _optional_string_setting(name: str) -> str | None:
-    value = os.getenv(name)
-
-    if value is None:
-        return None
-
-    value = value.strip()
-    return value or None
-
-
 def _bounded_int_setting(
     name: str,
     default: int,
@@ -91,7 +81,6 @@ OLLAMA_DEFAULT_MODEL = _nonempty_string_setting(
 OPENAI_DEFAULT_MODEL = _nonempty_string_setting(
     "OPENAI_DEFAULT_MODEL", "gpt-4.1-mini"
 )
-OPENAI_BASE_URL = _optional_string_setting("OPENAI_BASE_URL")
 GROQ_DEFAULT_MODEL = _nonempty_string_setting(
     "GROQ_DEFAULT_MODEL", "openai/gpt-oss-20b"
 )

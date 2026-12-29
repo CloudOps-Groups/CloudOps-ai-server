@@ -3,7 +3,7 @@ import json
 
 from openai import AsyncOpenAI, APIStatusError
 
-from app.config import OPENAI_BASE_URL, OPENAI_DEFAULT_MODEL
+from app.config import OPENAI_DEFAULT_MODEL
 from .base import (
     AIProvider,
     AIResponse,
@@ -39,16 +39,6 @@ def _translate_status_error(error: APIStatusError) -> ValueError:
         f"{ProviderErrorType.UNKNOWN.value}: "
         "OpenAI request failed"
     )
-
-
-def _create_client(api_key: str) -> AsyncOpenAI:
-    if OPENAI_BASE_URL:
-        return AsyncOpenAI(
-            api_key=api_key,
-            base_url=OPENAI_BASE_URL,
-        )
-
-    return AsyncOpenAI(api_key=api_key)
 
 
 def _parse_tool_calls(message_tool_calls) -> list[ToolCall]:
@@ -87,7 +77,7 @@ class OpenAIProvider(AIProvider):
                 "OpenAI API key is required"
             )
 
-        client = _create_client(api_key)
+        client = AsyncOpenAI(api_key=api_key)
 
         try:
             request: dict = {
@@ -124,7 +114,7 @@ class OpenAIProvider(AIProvider):
                 "OpenAI API key is required"
             )
 
-        client = _create_client(api_key)
+        client = AsyncOpenAI(api_key=api_key)
         request: dict = {
             "model": model or OPENAI_DEFAULT_MODEL,
             "messages": messages,
@@ -196,7 +186,7 @@ class OpenAIProvider(AIProvider):
                 "OpenAI API key is required"
             )
 
-        client = _create_client(api_key)
+        client = AsyncOpenAI(api_key=api_key)
 
         try:
             models = await client.models.list()

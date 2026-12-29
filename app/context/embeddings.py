@@ -4,22 +4,19 @@ from google.genai import types
 from app.config import (
     GEMINI_EMBEDDING_DIMENSIONS,
     GEMINI_EMBEDDING_MODEL,
+    get_gemini_embedding_api_key,
 )
 
 
 async def generate_embedding(
     text: str,
-    api_key: str,
 ) -> list[float]:
     if not text.strip():
         raise ValueError(
             "Cannot generate an embedding for empty text"
         )
 
-    if not api_key:
-        raise ValueError(
-            "Gemini API key is required for embeddings"
-        )
+    api_key = get_gemini_embedding_api_key()
 
     client = genai.Client(api_key=api_key)
 

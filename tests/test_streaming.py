@@ -122,6 +122,36 @@ def test_sse_event_format():
     assert line == 'data: {"type": "token", "content": "hi"}\n\n'
 
 
+def test_build_user_content_parses_string_metadata():
+    content = main._build_user_content(
+        main.ChatRequest(
+            userId="user-1",
+            message="current question",
+            context=[
+                {
+                    "content": "previous answer",
+                    "metadata": '{"role":"assistant"}',
+                },
+                {
+                    "content": "user fact",
+                    "metadata": '{"role":"user"}',
+                },
+                {
+                    "content": "plain context",
+                    "metadata": "not-json",
+                },
+            ],
+        )
+    )
+
+    assert "[ASSISTANT]\nprevious answer" in content
+    assert "[USER]\nuser fact" in content
+    assert "[CONTEXT]\nplain context" in content
+    assert content.endswith(
+        "Current user request:\n\ncurrent question"
+    )
+
+
 def test_tool_call_accumulator_reassembles_fragments():
     accumulator = ToolCallAccumulator()
 
@@ -640,6 +670,167 @@ def test_openai_provider_streams_text_and_tool_call_fragments(
     assert captured["request"]["stream"] is True
     assert captured["request"]["model"] == "gpt-test"
     assert captured["request"]["tools"]
+
+
+def test_provider_registry_exposes_openrouter():
+    from app.providers import (
+        get_provider,
+        get_provider_metadata,
+    )
+    from app.providers.openrouter import OpenRouterProvider
+
+    assert isinstance(
+        get_provider("openrouter"),
+        OpenRouterProvider,
+    )
+    metadata = {
+        provider["id"]: provider
+        for provider in get_provider_metadata()
+    }
+    assert metadata["openrouter"] == {
+        "id": "openrouter",
+        "name": "OpenRouter",
+        "requires_api_key": True,
+    }
+
+
+def test_openrouter_provider_uses_openrouter_endpoint_and_streams(
+    monkeypatch,
+):
+    from app.providers.openrouter import OpenRouterProvider
+
+    def chunk(content=None):
+        return SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    delta=SimpleNamespace(
+                        content=content,
+                        tool_calls=None,
+                    )
+                )
+            ]
+        )
+
+    class FakeStream:
+        def __init__(self, items):
+            self._iterator = iter(items)
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            try:
+                return next(self._iterator)
+            except StopIteration as error:
+                raise StopAsyncIteration from error
+
+    captured: dict = {}
+
+    class FakeOpenAI:
+        def __init__(self, api_key=None, base_url=None):
+            captured["api_key"] = api_key
+            captured["base_url"] = base_url
+            self.chat = SimpleNamespace(
+                completions=SimpleNamespace(
+                    create=self._create
+                )
+            )
+
+        async def _create(self, **kwargs):
+            captured["request"] = kwargs
+            return FakeStream(
+                [chunk(content="Hel"), chunk(content="lo")]
+            )
+
+    monkeypatch.setattr(
+        "app.providers.openai.AsyncOpenAI",
+        FakeOpenAI,
+    )
+
+    async def collect():
+        provider = OpenRouterProvider()
+        events = []
+
+        async for event in provider.stream_chat(
+            messages=[
+                {"role": "user", "content": "hi"}
+            ],
+            api_key="sk-or-test",
+        ):
+            events.append(event)
+
+        return events
+
+    events = asyncio.run(collect())
+
+    assert captured["api_key"] == "sk-or-test"
+    assert captured["base_url"] == "https://openrouter.ai/api/v1"
+    assert captured["request"]["model"] == "openai/gpt-4o-mini"
+    assert captured["request"]["stream"] is True
+    assert [event.text for event in events[:-1]] == ["Hel", "lo"]
+    final = events[-1]
+    assert isinstance(final, StreamFinal)
+    assert final.response.content == "Hello"
+
+
+def test_openrouter_provider_lists_text_models_only(monkeypatch):
+    from app.providers.openrouter import OpenRouterProvider
+
+    captured: dict = {}
+
+    class FakeOpenAI:
+        def __init__(self, api_key=None, base_url=None):
+            captured["base_url"] = base_url
+            self.models = SimpleNamespace(list=self._list)
+
+        async def _list(self):
+            return SimpleNamespace(
+                data=[
+                    SimpleNamespace(
+                        id="openai/gpt-4o-mini",
+                        name="OpenAI: GPT-4o mini",
+                        architecture={
+                            "output_modalities": ["text"]
+                        },
+                    ),
+                    SimpleNamespace(
+                        id="black-forest-labs/flux",
+                        name="FLUX",
+                        architecture={
+                            "output_modalities": ["image"]
+                        },
+                    ),
+                    SimpleNamespace(
+                        id="plain/model",
+                        name=None,
+                        architecture=None,
+                    ),
+                ]
+            )
+
+    monkeypatch.setattr(
+        "app.providers.openai.AsyncOpenAI",
+        FakeOpenAI,
+    )
+
+    async def collect():
+        return await OpenRouterProvider().get_models(
+            api_key="sk-or-test"
+        )
+
+    models = asyncio.run(collect())
+
+    assert captured["base_url"] == "https://openrouter.ai/api/v1"
+    assert models == [
+        {
+            "id": "openai/gpt-4o-mini",
+            "name": "OpenAI: GPT-4o mini",
+        },
+        {
+            "id": "plain/model",
+            "name": "plain/model",
+        },
+    ]
 
 
 def test_anthropic_provider_streams_text_and_tool_use(monkeypatch):

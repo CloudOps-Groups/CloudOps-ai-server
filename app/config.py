@@ -81,6 +81,9 @@ OLLAMA_DEFAULT_MODEL = _nonempty_string_setting(
 OPENAI_DEFAULT_MODEL = _nonempty_string_setting(
     "OPENAI_DEFAULT_MODEL", "gpt-4.1-mini"
 )
+OPENROUTER_DEFAULT_MODEL = _nonempty_string_setting(
+    "OPENROUTER_DEFAULT_MODEL", "openai/gpt-4o-mini"
+)
 GROQ_DEFAULT_MODEL = _nonempty_string_setting(
     "GROQ_DEFAULT_MODEL", "openai/gpt-oss-20b"
 )

@@ -12,7 +12,7 @@ This service exists as a standalone microservice to isolate Python AI/MCP logics
 
 ### Primary Responsibilities
 
-- **Multi-provider LLM abstraction**: Unified chat, text generation, and model discovery interfaces across Ollama, OpenAI, Anthropic, Google Gemini, and Groq.
+- **Multi-provider LLM abstraction**: Unified chat, text generation, and model discovery interfaces across Ollama, OpenAI, OpenRouter, Anthropic, Google Gemini, and Groq.
 - **Dynamic MCP tool orchestration**: Discovers connected DevOps integrations, selects only the integrations and tools needed for a given prompt, connects to remote MCP servers on demand, and runs a bounded tool-calling loop.
 - **Embedding generation**: Generates vector embeddings from text using Google Gemini so the backend can store and retrieve conversation context.
 - **Chat title generation**: Produces concise titles for new conversations from the user's first message.
@@ -61,9 +61,10 @@ CloudOps AI Server sits strictly behind `CloudOps-backend` as an internal execut
 +---------------------------+     +---------------------------------+
 | External LLM Providers    |     | Remote MCP Servers (HTTP)       |
 | - OpenAI                  |     | - GitHub MCP Server             |
-| - Anthropic               |     | - Jenkins MCP Server Plugin     |
-| - Google Gemini           |     | - Kubernetes MCP Server         |
-| - Groq                    |     +----------------+----------------+
+| - OpenRouter              |     | - Jenkins MCP Server Plugin     |
+| - Anthropic               |     | - Kubernetes MCP Server         |
+| - Google Gemini           |     +----------------+----------------+
+| - Groq                    |                      |
 | - Ollama (public HTTPS)   |                      |
 +---------------------------+                      v
                                   +---------------------------------+
@@ -335,7 +336,7 @@ Hosts the FastAPI application entry point and centralized configuration. All sub
 - **Responsibility**: Loads `.env` from the repository root and validates all runtime environment settings.
 - **Key Functions & Constants**:
   - Validation helpers: `_positive_float_setting()`, `_positive_int_setting()`, `_nonempty_string_setting()`, `_bounded_int_setting()`.
-  - Default models: `OLLAMA_DEFAULT_MODEL`, `OPENAI_DEFAULT_MODEL`, `GROQ_DEFAULT_MODEL`, `ANTHROPIC_DEFAULT_MODEL`, `GEMINI_DEFAULT_MODEL`.
+  - Default models: `OLLAMA_DEFAULT_MODEL`, `OPENAI_DEFAULT_MODEL`, `OPENROUTER_DEFAULT_MODEL`, `GROQ_DEFAULT_MODEL`, `ANTHROPIC_DEFAULT_MODEL`, `GEMINI_DEFAULT_MODEL`.
   - Embedding & loop limits: `GEMINI_EMBEDDING_MODEL`, `GEMINI_EMBEDDING_DIMENSIONS`, `MAX_TOOL_ROUNDS` (bounded 1–50), `ANTHROPIC_MAX_TOKENS`.
   - Timeouts: `OLLAMA_CHAT_*_TIMEOUT_SECONDS`, `OLLAMA_DISCOVERY_*_TIMEOUT_SECONDS`, `MCP_CONNECT_TIMEOUT_SECONDS`, `MCP_READ_TIMEOUT_SECONDS`.
   - `get_github_mcp_url() -> str`: Lazily reads and validates `GITHUB_MCP_URL` (must be HTTPS with no credentials, query parameters, fragments, or CR/LF).
@@ -407,6 +408,9 @@ Provides a uniform async contract across five LLM backends so the rest of the se
 
 **`app/providers/openai.py`**
 - **Responsibility**: Wraps `AsyncOpenAI` for chat completions and model listing (`OpenAIProvider`). Passes OpenAI-style `messages` and `tools` directly; safely falls back to `{}` on invalid JSON in tool call arguments. `stream_chat()` uses `stream=True`, yields `StreamText` deltas, and reassembles tool-call fragments with `ToolCallAccumulator`. Maps `APIStatusError` codes (`401`/`403`, `429`, `404`) to `ProviderErrorType`-prefixed `ValueError`s.
+
+**`app/providers/openrouter.py`**
+- **Responsibility**: `OpenRouterProvider` subclasses `OpenAIProvider` and targets `https://openrouter.ai/api/v1` with the user's `openrouter` credential. Uses `OPENROUTER_DEFAULT_MODEL` when no model is specified and filters model discovery to models whose output modalities include `text`.
 
 **`app/providers/anthropic.py`**
 - **Responsibility**: Wraps `AsyncAnthropic` (`AnthropicProvider`). Translates `tool` role messages into `user` messages containing `tool_result` blocks, assistant `tool_calls` into `tool_use` content blocks, and tool definitions into Anthropic's `input_schema` format. Sends `ANTHROPIC_MAX_TOKENS` on every chat request. Lists models with `display_name or id`.
@@ -574,6 +578,7 @@ Variables actively read by `app/config.py`:
 | `GITHUB_MCP_URL` | *(required when using GitHub)* | Valid HTTPS URL for GitHub's hosted MCP server (e.g., `https://api.githubcopilot.com/mcp/`) |
 | `OLLAMA_DEFAULT_MODEL` | `qwen3` | Fallback model when request omits `model` |
 | `OPENAI_DEFAULT_MODEL` | `gpt-4.1-mini` | Fallback OpenAI model |
+| `OPENROUTER_DEFAULT_MODEL` | `openai/gpt-4o-mini` | Fallback OpenRouter model |
 | `GROQ_DEFAULT_MODEL` | `openai/gpt-oss-20b` | Fallback Groq model |
 | `ANTHROPIC_DEFAULT_MODEL` | `claude-sonnet-4-5` | Fallback Anthropic model |
 | `GEMINI_DEFAULT_MODEL` | `gemini-2.5-flash` | Fallback Gemini model *(note: `.env.example` currently shows `gemini-3.5`)* |

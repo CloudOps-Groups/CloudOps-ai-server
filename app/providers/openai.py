@@ -16,28 +16,39 @@ from .base import (
 )
 
 
-def _translate_status_error(error: APIStatusError) -> ValueError:
+def _translate_status_error(
+    error: APIStatusError,
+    provider_name: str = "OpenAI",
+    *,
+    models: bool = False,
+) -> ValueError:
     if error.status_code in (401, 403):
         return ValueError(
             f"{ProviderErrorType.INVALID_API_KEY.value}: "
-            "OpenAI API key is invalid or unauthorized"
+            f"{provider_name} API key is invalid or unauthorized"
         )
 
     if error.status_code == 429:
         return ValueError(
             f"{ProviderErrorType.RATE_LIMIT.value}: "
-            "OpenAI rate limit or quota exceeded"
+            f"{provider_name} rate limit or quota exceeded"
+        )
+
+    if models:
+        return ValueError(
+            f"{ProviderErrorType.UNKNOWN.value}: "
+            f"Failed to fetch {provider_name} models"
         )
 
     if error.status_code == 404:
         return ValueError(
             f"{ProviderErrorType.MODEL_NOT_FOUND.value}: "
-            "The selected OpenAI model was not found or is unavailable"
+            f"The selected {provider_name} model was not found or is unavailable"
         )
 
     return ValueError(
         f"{ProviderErrorType.UNKNOWN.value}: "
-        "OpenAI request failed"
+        f"{provider_name} request failed"
     )
 
 
@@ -64,6 +75,32 @@ def _parse_tool_calls(message_tool_calls) -> list[ToolCall]:
 
 
 class OpenAIProvider(AIProvider):
+    provider_id = "openai"
+    display_name = "OpenAI"
+    default_model = OPENAI_DEFAULT_MODEL
+    base_url: str | None = None
+
+    def _create_client(self, api_key: str) -> AsyncOpenAI:
+        if self.base_url:
+            return AsyncOpenAI(
+                api_key=api_key,
+                base_url=self.base_url,
+            )
+
+        return AsyncOpenAI(api_key=api_key)
+
+    def _status_error(self, error: APIStatusError) -> ValueError:
+        return _translate_status_error(
+            error,
+            self.display_name,
+        )
+
+    def _models_error(self, error: APIStatusError) -> ValueError:
+        return _translate_status_error(
+            error,
+            self.display_name,
+            models=True,
+        )
 
     async def chat(
         self,
@@ -74,14 +111,14 @@ class OpenAIProvider(AIProvider):
     ) -> AIResponse:
         if not api_key:
             raise ValueError(
-                "OpenAI API key is required"
+                f"{self.display_name} API key is required"
             )
 
-        client = AsyncOpenAI(api_key=api_key)
+        client = self._create_client(api_key)
 
         try:
             request: dict = {
-                "model": model or OPENAI_DEFAULT_MODEL,
+                "model": model or self.default_model,
                 "messages": messages,
             }
 
@@ -100,7 +137,7 @@ class OpenAIProvider(AIProvider):
             )
 
         except APIStatusError as error:
-            raise _translate_status_error(error) from error
+            raise self._status_error(error) from error
 
     async def stream_chat(
         self,
@@ -111,12 +148,12 @@ class OpenAIProvider(AIProvider):
     ) -> AsyncIterator[StreamEvent]:
         if not api_key:
             raise ValueError(
-                "OpenAI API key is required"
+                f"{self.display_name} API key is required"
             )
 
-        client = AsyncOpenAI(api_key=api_key)
+        client = self._create_client(api_key)
         request: dict = {
-            "model": model or OPENAI_DEFAULT_MODEL,
+            "model": model or self.default_model,
             "messages": messages,
             "stream": True,
         }
@@ -166,13 +203,13 @@ class OpenAIProvider(AIProvider):
                     )
 
         except APIStatusError as error:
-            raise _translate_status_error(error) from error
+            raise self._status_error(error) from error
 
         yield StreamFinal(
             AIResponse(
                 content="".join(content_parts),
                 tool_calls=tool_calls.to_tool_calls(
-                    id_prefix="openai-call"
+                    id_prefix=f"{self.provider_id}-call"
                 ),
             )
         )
@@ -183,10 +220,10 @@ class OpenAIProvider(AIProvider):
     ) -> list[dict]:
         if not api_key:
             raise ValueError(
-                "OpenAI API key is required"
+                f"{self.display_name} API key is required"
             )
 
-        client = AsyncOpenAI(api_key=api_key)
+        client = self._create_client(api_key)
 
         try:
             models = await client.models.list()
@@ -200,19 +237,4 @@ class OpenAIProvider(AIProvider):
             ]
 
         except APIStatusError as error:
-            if error.status_code in (401, 403):
-                raise ValueError(
-                    f"{ProviderErrorType.INVALID_API_KEY.value}: "
-                    "OpenAI API key is invalid or unauthorized"
-                )
-
-            if error.status_code == 429:
-                raise ValueError(
-                    f"{ProviderErrorType.RATE_LIMIT.value}: "
-                    "OpenAI rate limit or quota exceeded"
-                )
-
-            raise ValueError(
-                f"{ProviderErrorType.UNKNOWN.value}: "
-                "Failed to fetch OpenAI models"
-            )
+            raise self._models_error(error) from error

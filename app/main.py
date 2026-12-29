@@ -166,6 +166,16 @@ def _build_user_content(request: ChatRequest) -> str:
                 continue
 
             metadata = item.get("metadata", {}) or {}
+
+            if isinstance(metadata, str):
+                try:
+                    metadata = json.loads(metadata)
+                except json.JSONDecodeError:
+                    metadata = {}
+
+            if not isinstance(metadata, dict):
+                metadata = {}
+
             role = metadata.get("role", "unknown")
 
             if role == "user":

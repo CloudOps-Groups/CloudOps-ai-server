@@ -176,3 +176,14 @@ def get_github_mcp_url() -> str:
         )
 
     return value
+
+
+def get_gemini_embedding_api_key() -> str:
+    value = os.getenv("GEMINI_EMBEDDING_API_KEY", "").strip()
+
+    if not value:
+        raise ValueError(
+            "GEMINI_EMBEDDING_API_KEY is not configured"
+        )
+
+    return value

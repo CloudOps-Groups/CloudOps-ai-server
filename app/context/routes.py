@@ -12,7 +12,6 @@ router = APIRouter(
 
 class EmbeddingRequest(BaseModel):
     text: str
-    api_key: str
 
 
 @router.post("/embed")
@@ -22,7 +21,6 @@ async def create_embedding(
     try:
         embedding = await generate_embedding(
             text=request.text,
-            api_key=request.api_key,
         )
 
         return {

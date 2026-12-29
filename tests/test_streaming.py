@@ -1010,29 +1010,86 @@ def test_gemini_provider_streams_text_and_function_calls(
     assert tool_call.metadata == {"thought_signature": b"sig"}
 
 
-def test_gemini_provider_lists_text_models_only(monkeypatch):
+def test_gemini_provider_lists_chat_models_sorted(monkeypatch):
     from app.providers import gemini as gemini_module
     from app.providers.gemini import GeminiProvider
+
+    entries = [
+        (
+            "gemini-2.5-flash-preview-tts",
+            "Gemini 2.5 Flash TTS",
+            ["generateContent", "countTokens"],
+        ),
+        (
+            "gemma-4-26b-a4b-it",
+            "Gemma 4 26B",
+            ["generateContent", "countTokens"],
+        ),
+        (
+            "gemini-2.5-flash",
+            "Gemini 2.5 Flash",
+            ["generateContent", "countTokens"],
+        ),
+        (
+            "gemini-flash-latest",
+            "Gemini Flash Latest",
+            ["generateContent", "countTokens"],
+        ),
+        (
+            "gemini-3.5-flash-lite",
+            "Gemini 3.5 Flash Lite",
+            ["generateContent", "countTokens"],
+        ),
+        (
+            "gemini-3.8-flash-tts",
+            "Gemini 3.8 Flash TTS",
+            ["generateContent", "countTokens"],
+        ),
+        (
+            "gemini-3.1-flash-image",
+            "Nano Banana 2",
+            ["generateContent", "countTokens"],
+        ),
+        (
+            "nano-banana-pro-preview",
+            "Nano Banana Pro",
+            ["generateContent", "countTokens"],
+        ),
+        (
+            "gemini-3.8-live",
+            "Gemini 3.8 Live",
+            ["bidiGenerateContent"],
+        ),
+        (
+            "gemini-embedding-2",
+            "Gemini Embedding 2",
+            ["embedContent", "countTokens"],
+        ),
+        (
+            "lyria-4",
+            "Lyria 4",
+            ["generateContent", "countTokens"],
+        ),
+        (
+            "gemini-3.5-flash",
+            "Gemini 3.5 Flash",
+            ["generateContent", "countTokens"],
+        ),
+        (
+            "gemini-3.1-pro-preview",
+            "Gemini 3.1 Pro Preview",
+            ["generateContent", "countTokens"],
+        ),
+    ]
 
     class FakeGeminiModels:
         async def list(self):
             async def generate():
-                for name, display_name in [
-                    ("gemini-2.5-flash", "Gemini 2.5 Flash"),
-                    (
-                        "gemini-2.5-flash-preview-tts",
-                        "Gemini 2.5 Flash TTS",
-                    ),
-                    (
-                        "gemini-embedding-2",
-                        "Gemini Embedding 2",
-                    ),
-                    ("imagen-4", "Imagen 4"),
-                    ("gemini-2.5-pro", "Gemini 2.5 Pro"),
-                ]:
+                for name, display_name, actions in entries:
                     yield SimpleNamespace(
                         name=f"models/{name}",
                         display_name=display_name,
+                        supported_actions=actions,
                     )
 
             return generate()
@@ -1058,14 +1115,57 @@ def test_gemini_provider_lists_text_models_only(monkeypatch):
 
     assert models == [
         {
-            "id": "gemini-2.5-flash",
-            "name": "Gemini 2.5 Flash",
+            "id": "gemini-3.5-flash-lite",
+            "name": "Gemini 3.5 Flash Lite",
         },
         {
-            "id": "gemini-2.5-pro",
-            "name": "Gemini 2.5 Pro",
+            "id": "gemini-flash-latest",
+            "name": "Gemini Flash Latest",
+        },
+        {
+            "id": "gemini-3.5-flash",
+            "name": "Gemini 3.5 Flash",
+        },
+        {
+            "id": "gemini-3.1-pro-preview",
+            "name": "Gemini 3.1 Pro Preview",
+        },
+        {
+            "id": "gemma-4-26b-a4b-it",
+            "name": "Gemma 4 26B",
         },
     ]
+
+
+def test_gemini_model_not_found_includes_provider_detail():
+    from app.providers.gemini import _translate_chat_error
+
+    class FakeAPIError(Exception):
+        code = 404
+        message = (
+            '{\n  "error": {\n    "code": 404,\n'
+            '    "message": "This model is no longer available '
+            'to new users.",\n'
+            '    "status": "NOT_FOUND"\n  }\n}'
+        )
+
+    error = _translate_chat_error(FakeAPIError())
+
+    assert str(error).startswith("model_not_found: ")
+    assert "This model is no longer available to new users." in str(error)
+    assert '"status"' not in str(error)
+
+
+def test_gemini_unavailable_maps_to_provider_unavailable():
+    from app.providers.gemini import _translate_chat_error
+
+    class FakeAPIError(Exception):
+        code = 503
+        message = "This model is currently experiencing high demand."
+
+    error = _translate_chat_error(FakeAPIError())
+
+    assert str(error).startswith("provider_unavailable: ")
 
 
 def test_ollama_provider_streams_json_lines(monkeypatch):

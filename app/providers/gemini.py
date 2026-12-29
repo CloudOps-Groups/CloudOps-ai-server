@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator
 import json
+import re
 
 from google import genai
 from google.genai import types
@@ -17,23 +18,74 @@ from .base import (
 
 
 _NON_TEXT_MODEL_MARKERS = (
-    "-tts",
+    "tts",
     "embedding",
     "imagen",
     "veo",
     "image",
     "audio",
-    "-live",
+    "live",
+    "lyria",
+    "transcribe",
+    "robotics",
+    "computer-use",
+    "deep-research",
+    "antigravity",
+    "nano-banana",
+    "aqa",
+    "genie",
+    "decision",
+)
+
+# These generations are still returned by the models endpoint but are
+# rejected with 404 for newly created API keys.
+_LEGACY_GEMINI_MODEL_PREFIXES = (
+    "gemini-1.0",
+    "gemini-1.5",
+    "gemini-2.0",
+    "gemini-2.5",
+)
+
+_PREFERRED_GEMINI_MODELS = (
+    "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemini-flash-latest",
+    "gemini-3.5-flash",
+    "gemini-pro-latest",
 )
 
 
-def _is_text_model(model_id: str) -> bool:
+def _is_text_model(
+    model_id: str,
+    supported_actions: list[str] | None = None,
+) -> bool:
+    if (
+        supported_actions is not None
+        and "generateContent" not in supported_actions
+    ):
+        return False
+
     normalized = model_id.lower()
+
+    if normalized.startswith(_LEGACY_GEMINI_MODEL_PREFIXES):
+        return False
 
     return not any(
         marker in normalized
         for marker in _NON_TEXT_MODEL_MARKERS
     )
+
+
+def _model_priority(model_id: str) -> int:
+    normalized = model_id.lower()
+
+    if normalized in _PREFERRED_GEMINI_MODELS:
+        return _PREFERRED_GEMINI_MODELS.index(normalized)
+
+    if normalized.startswith("gemini-"):
+        return len(_PREFERRED_GEMINI_MODELS)
+
+    return len(_PREFERRED_GEMINI_MODELS) + 1
 
 
 def _build_contents(messages: list[dict]) -> list[dict]:
@@ -166,12 +218,40 @@ def _build_config(
     )
 
 
+def _extract_error_detail(detail: str) -> str:
+    match = re.search(
+        r'"message"\s*:\s*"((?:[^"\\]|\\.)*)"',
+        detail,
+    )
+
+    if match:
+        try:
+            return json.loads(f'"{match.group(1)}"')
+        except json.JSONDecodeError:
+            return match.group(1)
+
+    return detail
+
+
 def _translate_chat_error(error: Exception) -> ValueError:
+    code = getattr(error, "code", None)
+    detail = getattr(error, "message", None)
+
+    if not isinstance(detail, str) or not detail.strip():
+        detail = None
+    else:
+        detail = _extract_error_detail(detail)
+
     error_message = str(error).lower()
+    status_message = (
+        f"{code or ''} {detail or ''} {error_message}"
+    ).lower()
 
     if (
-        "401" in error_message
-        or "unauthorized" in error_message
+        code == 401
+        or "401" in status_message
+        or "unauthorized" in status_message
+        or "api key not valid" in status_message
     ):
         return ValueError(
             f"{ProviderErrorType.INVALID_API_KEY.value}: "
@@ -179,8 +259,9 @@ def _translate_chat_error(error: Exception) -> ValueError:
         )
 
     if (
-        "403" in error_message
-        or "permission" in error_message
+        code == 403
+        or "403" in status_message
+        or "permission" in status_message
     ):
         return ValueError(
             f"{ProviderErrorType.ACCESS_DENIED.value}: "
@@ -188,8 +269,10 @@ def _translate_chat_error(error: Exception) -> ValueError:
         )
 
     if (
-        "429" in error_message
-        or "quota" in error_message
+        code == 429
+        or "429" in status_message
+        or "quota" in status_message
+        or "rate limit" in status_message
     ):
         return ValueError(
             f"{ProviderErrorType.RATE_LIMIT.value}: "
@@ -197,12 +280,24 @@ def _translate_chat_error(error: Exception) -> ValueError:
         )
 
     if (
-        "404" in error_message
-        or "not found" in error_message
+        code == 404
+        or "404" in status_message
+        or "not found" in status_message
     ):
-        return ValueError(
+        message = (
             f"{ProviderErrorType.MODEL_NOT_FOUND.value}: "
             "The selected Gemini model was not found or is unavailable"
+        )
+
+        if detail:
+            message = f"{message}. {detail}"
+
+        return ValueError(message)
+
+    if code == 503 or "503" in status_message:
+        return ValueError(
+            f"{ProviderErrorType.PROVIDER_UNAVAILABLE.value}: "
+            "Gemini is temporarily unavailable. Please try again."
         )
 
     print(
@@ -212,7 +307,7 @@ def _translate_chat_error(error: Exception) -> ValueError:
 
     return ValueError(
         f"{ProviderErrorType.UNKNOWN.value}: "
-        f"Gemini request failed: {error}"
+        f"Gemini request failed: {detail or error}"
     )
 
 
@@ -405,7 +500,16 @@ class GeminiProvider(AIProvider):
                         "/"
                     )[-1]
 
-                    if not _is_text_model(model_id):
+                    supported_actions = getattr(
+                        model,
+                        "supported_actions",
+                        None,
+                    )
+
+                    if not _is_text_model(
+                        model_id,
+                        supported_actions,
+                    ):
                         continue
 
                     models.append(
@@ -417,6 +521,12 @@ class GeminiProvider(AIProvider):
                             ),
                         }
                     )
+
+            models.sort(
+                key=lambda item: _model_priority(
+                    item["id"]
+                )
+            )
 
             return models
 

@@ -416,7 +416,7 @@ Provides a uniform async contract across five LLM backends so the rest of the se
 - **Responsibility**: Wraps `AsyncAnthropic` (`AnthropicProvider`). Translates `tool` role messages into `user` messages containing `tool_result` blocks, assistant `tool_calls` into `tool_use` content blocks, and tool definitions into Anthropic's `input_schema` format. Sends `ANTHROPIC_MAX_TOKENS` on every chat request. Lists models with `display_name or id`.
 
 **`app/providers/gemini.py`**
-- **Responsibility**: Wraps `google.genai.Client` (`GeminiProvider`). Translates OpenAI-style messages into Gemini `contents` (`user` / `model` / `function_call` / `function_response`), maps tool parameter schemas via `parameters_json_schema`, and preserves `part.thought_signature` inside `ToolCall.metadata`. Assigns synthetic `gemini-call-{index}` IDs. Lists text models stripping the leading `models/` prefix from `model.name` and excluding TTS, embedding, image, video, audio, and live models.
+- **Responsibility**: Wraps `google.genai.Client` (`GeminiProvider`). Translates OpenAI-style messages into Gemini `contents` (`user` / `model` / `function_call` / `function_response`), maps tool parameter schemas via `parameters_json_schema`, and preserves `part.thought_signature` inside `ToolCall.metadata`. Assigns synthetic `gemini-call-{index}` IDs. Lists text models stripping the leading `models/` prefix from `model.name`, excluding models without `generateContent` support, legacy 1.x/2.x generations (rejected for new API keys), and TTS, embedding, image, video, audio, music, transcription, robotics, research, agent, and live models. Preferred stable Gemini models are returned first so the UI defaults to a working model.
 
 **`app/providers/groq.py`**
 - **Responsibility**: Wraps `AsyncGroq` (`GroqProvider`). Strips `<think>...</think>` blocks from chat responses when present, filters `get_models()` via `is_groq_chat_model()`, and includes `owned_by` in model entries.
@@ -581,7 +581,7 @@ Variables actively read by `app/config.py`:
 | `OPENROUTER_DEFAULT_MODEL` | `openai/gpt-4o-mini` | Fallback OpenRouter model |
 | `GROQ_DEFAULT_MODEL` | `openai/gpt-oss-20b` | Fallback Groq model |
 | `ANTHROPIC_DEFAULT_MODEL` | `claude-sonnet-4-5` | Fallback Anthropic model |
-| `GEMINI_DEFAULT_MODEL` | `gemini-2.5-flash` | Fallback Gemini model *(note: `.env.example` currently shows `gemini-3.5`)* |
+| `GEMINI_DEFAULT_MODEL` | `gemini-3.5-flash-lite` | Fallback Gemini model |
 | `GEMINI_EMBEDDING_MODEL` | `gemini-embedding-2` | Gemini embedding model |
 | `GEMINI_EMBEDDING_DIMENSIONS` | `768` | Output vector size (must match backend pgvector index) |
 | `MAX_TOOL_ROUNDS` | `10` | Max tool-calling iterations per chat request (`1`–`50`) |

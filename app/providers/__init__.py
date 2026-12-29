@@ -4,11 +4,13 @@ from .openai import OpenAIProvider
 from .anthropic import AnthropicProvider
 from .gemini import GeminiProvider
 from .groq import GroqProvider
+from .openrouter import OpenRouterProvider
 
 
 PROVIDERS: dict[str, AIProvider] = {
     "ollama": OllamaProvider(),
     "openai": OpenAIProvider(),
+    "openrouter": OpenRouterProvider(),
     "anthropic": AnthropicProvider(),
     "gemini": GeminiProvider(),
     "groq": GroqProvider(),
@@ -24,6 +26,11 @@ PROVIDER_METADATA = {
     "openai": {
         "id": "openai",
         "name": "OpenAI",
+        "requires_api_key": True,
+    },
+    "openrouter": {
+        "id": "openrouter",
+        "name": "OpenRouter",
         "requires_api_key": True,
     },
     "anthropic": {

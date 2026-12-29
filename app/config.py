@@ -81,6 +81,9 @@ OLLAMA_DEFAULT_MODEL = _nonempty_string_setting(
 OPENAI_DEFAULT_MODEL = _nonempty_string_setting(
     "OPENAI_DEFAULT_MODEL", "gpt-4.1-mini"
 )
+OPENROUTER_DEFAULT_MODEL = _nonempty_string_setting(
+    "OPENROUTER_DEFAULT_MODEL", "openai/gpt-4o-mini"
+)
 GROQ_DEFAULT_MODEL = _nonempty_string_setting(
     "GROQ_DEFAULT_MODEL", "openai/gpt-oss-20b"
 )
@@ -88,7 +91,7 @@ ANTHROPIC_DEFAULT_MODEL = _nonempty_string_setting(
     "ANTHROPIC_DEFAULT_MODEL", "claude-sonnet-4-5"
 )
 GEMINI_DEFAULT_MODEL = _nonempty_string_setting(
-    "GEMINI_DEFAULT_MODEL", "gemini-2.5-flash"
+    "GEMINI_DEFAULT_MODEL", "gemini-3.5-flash-lite"
 )
 
 GEMINI_EMBEDDING_MODEL = _nonempty_string_setting(

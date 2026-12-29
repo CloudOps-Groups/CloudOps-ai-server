@@ -32,6 +32,12 @@ from app.tools.tool_selector import select_tools
 from app.tools.registry import execute_tool, get_model_tools
 from app.context.routes import router as context_router
 
+from app.rca import (
+    RCARequestData,
+    prepare_rca,
+    stream_rca,
+)
+
 
 app = FastAPI(title="CloudOps AI Server")
 
@@ -62,6 +68,20 @@ class TitleRequest(BaseModel):
     model: str | None = None
     api_key: str | None = None
     ollama_base_url: str | None = None
+
+
+class RCARequest(BaseModel):
+    userId: str
+    symptom: str
+    service: str | None = None
+    startedAt: str | None = None
+    lookbackMinutes: int = 60
+    provider: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+    ollama_base_url: str | None = None
+    tool_credentials: dict[str, dict[str, object]] = {}
+    context: list[dict] = []
 
 
 @dataclass
@@ -692,6 +712,47 @@ def _resolve_tool_id(
     raise ValueError(
         f"Model requested unknown tool: "
         f"{model_tool_name}"
+    )
+
+
+@app.post("/api/rca/stream")
+async def rca_stream(request: RCARequest):
+    try:
+        prepared = await prepare_rca(
+            RCARequestData(
+                user_id=request.userId,
+                symptom=request.symptom,
+                service=request.service,
+                started_at=request.startedAt,
+                lookback_minutes=request.lookbackMinutes,
+                provider=request.provider,
+                model=request.model,
+                api_key=request.api_key,
+                ollama_base_url=request.ollama_base_url,
+                tool_credentials=request.tool_credentials,
+                context=request.context,
+            ),
+            get_provider=get_provider,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except HTTPException:
+        raise
+    except Exception as error:
+        _log_ai_error(error)
+        raise HTTPException(
+            status_code=502,
+            detail=f"AI request failed: {type(error).__name__}",
+        )
+
+    return StreamingResponse(
+        stream_rca(prepared),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 

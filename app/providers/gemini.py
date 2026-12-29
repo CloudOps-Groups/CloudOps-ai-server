@@ -16,6 +16,26 @@ from .base import (
 )
 
 
+_NON_TEXT_MODEL_MARKERS = (
+    "-tts",
+    "embedding",
+    "imagen",
+    "veo",
+    "image",
+    "audio",
+    "-live",
+)
+
+
+def _is_text_model(model_id: str) -> bool:
+    normalized = model_id.lower()
+
+    return not any(
+        marker in normalized
+        for marker in _NON_TEXT_MODEL_MARKERS
+    )
+
+
 def _build_contents(messages: list[dict]) -> list[dict]:
     contents: list[dict] = []
 
@@ -384,6 +404,9 @@ class GeminiProvider(AIProvider):
                     model_id = model.name.split(
                         "/"
                     )[-1]
+
+                    if not _is_text_model(model_id):
+                        continue
 
                     models.append(
                         {

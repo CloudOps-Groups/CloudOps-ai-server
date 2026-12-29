@@ -1010,6 +1010,64 @@ def test_gemini_provider_streams_text_and_function_calls(
     assert tool_call.metadata == {"thought_signature": b"sig"}
 
 
+def test_gemini_provider_lists_text_models_only(monkeypatch):
+    from app.providers import gemini as gemini_module
+    from app.providers.gemini import GeminiProvider
+
+    class FakeGeminiModels:
+        async def list(self):
+            async def generate():
+                for name, display_name in [
+                    ("gemini-2.5-flash", "Gemini 2.5 Flash"),
+                    (
+                        "gemini-2.5-flash-preview-tts",
+                        "Gemini 2.5 Flash TTS",
+                    ),
+                    (
+                        "gemini-embedding-2",
+                        "Gemini Embedding 2",
+                    ),
+                    ("imagen-4", "Imagen 4"),
+                    ("gemini-2.5-pro", "Gemini 2.5 Pro"),
+                ]:
+                    yield SimpleNamespace(
+                        name=f"models/{name}",
+                        display_name=display_name,
+                    )
+
+            return generate()
+
+    class FakeClient:
+        def __init__(self, api_key=None):
+            self.aio = SimpleNamespace(
+                models=FakeGeminiModels()
+            )
+
+    monkeypatch.setattr(
+        gemini_module.genai,
+        "Client",
+        FakeClient,
+    )
+
+    async def collect():
+        return await GeminiProvider().get_models(
+            api_key="secret"
+        )
+
+    models = asyncio.run(collect())
+
+    assert models == [
+        {
+            "id": "gemini-2.5-flash",
+            "name": "Gemini 2.5 Flash",
+        },
+        {
+            "id": "gemini-2.5-pro",
+            "name": "Gemini 2.5 Pro",
+        },
+    ]
+
+
 def test_ollama_provider_streams_json_lines(monkeypatch):
     from app.providers import ollama as ollama_module
     from app.providers.ollama import OllamaProvider

@@ -416,7 +416,7 @@ Provides a uniform async contract across five LLM backends so the rest of the se
 - **Responsibility**: Wraps `AsyncAnthropic` (`AnthropicProvider`). Translates `tool` role messages into `user` messages containing `tool_result` blocks, assistant `tool_calls` into `tool_use` content blocks, and tool definitions into Anthropic's `input_schema` format. Sends `ANTHROPIC_MAX_TOKENS` on every chat request. Lists models with `display_name or id`.
 
 **`app/providers/gemini.py`**
-- **Responsibility**: Wraps `google.genai.Client` (`GeminiProvider`). Translates OpenAI-style messages into Gemini `contents` (`user` / `model` / `function_call` / `function_response`), maps tool parameter schemas via `parameters_json_schema`, and preserves `part.thought_signature` inside `ToolCall.metadata`. Assigns synthetic `gemini-call-{index}` IDs. Lists models stripping the leading `models/` prefix from `model.name`.
+- **Responsibility**: Wraps `google.genai.Client` (`GeminiProvider`). Translates OpenAI-style messages into Gemini `contents` (`user` / `model` / `function_call` / `function_response`), maps tool parameter schemas via `parameters_json_schema`, and preserves `part.thought_signature` inside `ToolCall.metadata`. Assigns synthetic `gemini-call-{index}` IDs. Lists text models stripping the leading `models/` prefix from `model.name` and excluding TTS, embedding, image, video, audio, and live models.
 
 **`app/providers/groq.py`**
 - **Responsibility**: Wraps `AsyncGroq` (`GroqProvider`). Strips `<think>...</think>` blocks from chat responses when present, filters `get_models()` via `is_groq_chat_model()`, and includes `owned_by` in model entries.

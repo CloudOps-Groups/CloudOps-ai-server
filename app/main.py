@@ -172,10 +172,28 @@ async def get_models(
         }
 
 
+def _flatten_exception_messages(error: BaseException) -> list[str]:
+    if isinstance(error, BaseExceptionGroup):
+        messages: list[str] = []
+        for exc in error.exceptions:
+            messages.extend(_flatten_exception_messages(exc))
+        return messages
+    return [str(error) or type(error).__name__]
+
+
+def _exception_detail(error: Exception) -> str:
+    if isinstance(error, BaseExceptionGroup):
+        parts = _flatten_exception_messages(error)[:3]
+        return "; ".join(parts) or type(error).__name__
+    return str(error) or type(error).__name__
+
+
 def _log_ai_error(error: Exception) -> None:
     print("\n========== CLOUDOPS AI ERROR ==========")
     print(f"Error type: {type(error).__name__}")
     print(f"Error message: {error!r}")
+    if isinstance(error, BaseExceptionGroup):
+        print(f"Error details: {_exception_detail(error)}")
 
     traceback.print_exception(
         type(error),
@@ -508,10 +526,7 @@ async def chat(request: ChatRequest):
 
     except Exception as error:
         _log_ai_error(error)
-        detail = str(error) or type(error).__name__
-        if isinstance(error, BaseExceptionGroup):
-            parts = [str(e) or type(e).__name__ for e in error.exceptions[:3]]
-            detail = "; ".join(parts) or type(error).__name__
+        detail = _exception_detail(error)
         raise HTTPException(
             status_code=502,
             detail=f"AI request failed: {detail}",
@@ -669,10 +684,7 @@ async def _stream_chat_events(
 
     except Exception as error:
         _log_ai_error(error)
-        detail = str(error) or type(error).__name__
-        if isinstance(error, BaseExceptionGroup):
-            parts = [str(e) or type(e).__name__ for e in error.exceptions[:3]]
-            detail = "; ".join(parts) or type(error).__name__
+        detail = _exception_detail(error)
         yield _sse_event(
             {
                 "type": "error",
@@ -699,10 +711,7 @@ async def chat_stream(request: ChatRequest):
         raise
     except Exception as error:
         _log_ai_error(error)
-        detail = str(error) or type(error).__name__
-        if isinstance(error, BaseExceptionGroup):
-            parts = [str(e) or type(e).__name__ for e in error.exceptions[:3]]
-            detail = "; ".join(parts) or type(error).__name__
+        detail = _exception_detail(error)
         raise HTTPException(
             status_code=502,
             detail=f"AI request failed: {detail}",

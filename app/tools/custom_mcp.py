@@ -22,6 +22,77 @@ def get_custom_mcp_config(
     return None
 
 
+class AuthStrategy:
+    auth_type: str
+
+    def build_headers(
+        self,
+        auth_config: dict[str, Any],
+        credentials: dict[str, Any],
+    ) -> dict[str, str]:
+        raise NotImplementedError
+
+
+class NoneAuthStrategy(AuthStrategy):
+    auth_type = "none"
+
+    def build_headers(self, auth_config: dict[str, Any], credentials: dict[str, Any]) -> dict[str, str]:
+        return {}
+
+
+class BearerAuthStrategy(AuthStrategy):
+    auth_type = "bearer"
+
+    def build_headers(self, auth_config: dict[str, Any], credentials: dict[str, Any]) -> dict[str, str]:
+        token = str(credentials.get("access_token") or "").strip()
+        if not token:
+            raise ValueError("Access token is required")
+        return {"Authorization": f"Bearer {token}"}
+
+
+class BasicAuthStrategy(AuthStrategy):
+    auth_type = "basic"
+
+    def build_headers(self, auth_config: dict[str, Any], credentials: dict[str, Any]) -> dict[str, str]:
+        username = str(credentials.get("username") or "").strip()
+        password = str(credentials.get("password") or "")
+        if not username or not password:
+            raise ValueError("Username and password/token are required")
+        raw = f"{username}:{password}".encode("utf-8")
+        encoded = base64.b64encode(raw).decode("ascii")
+        return {"Authorization": f"Basic {encoded}"}
+
+
+class CustomHeaderAuthStrategy(AuthStrategy):
+    auth_type = "custom_header"
+
+    def build_headers(self, auth_config: dict[str, Any], credentials: dict[str, Any]) -> dict[str, str]:
+        header_name = str(auth_config.get("headerName") or "Authorization").strip() or "Authorization"
+        prefix = str(auth_config.get("valuePrefix") or "")
+        value = str(credentials.get("header_value") or "").strip()
+        if not value:
+            raise ValueError("Header value/token is required")
+        return {header_name: f"{prefix}{value}"}
+
+
+AUTH_STRATEGIES: dict[str, AuthStrategy] = {
+    strategy.auth_type: strategy
+    for strategy in (
+        NoneAuthStrategy(),
+        BearerAuthStrategy(),
+        BasicAuthStrategy(),
+        CustomHeaderAuthStrategy(),
+    )
+}
+
+
+def get_auth_strategy(auth_type: Any) -> AuthStrategy:
+    strategy = AUTH_STRATEGIES.get(str(auth_type))
+    if not strategy:
+        raise ValueError(f"Unsupported custom MCP auth type: {auth_type}")
+    return strategy
+
+
 def build_custom_mcp_headers(config: dict[str, Any]) -> dict[str, str]:
     auth_type = config.get("auth_type")
     auth_config = config.get("auth_config") or {}
@@ -32,33 +103,7 @@ def build_custom_mcp_headers(config: dict[str, Any]) -> dict[str, str]:
     if not isinstance(credentials, dict):
         credentials = {}
 
-    if auth_type == "none":
-        return {}
-
-    if auth_type == "bearer":
-        token = str(credentials.get("access_token") or "").strip()
-        if not token:
-            raise ValueError("Access token is required")
-        return {"Authorization": f"Bearer {token}"}
-
-    if auth_type == "basic":
-        username = str(credentials.get("username") or "").strip()
-        password = str(credentials.get("password") or "")
-        if not username or not password:
-            raise ValueError("Username and password/token are required")
-        raw = f"{username}:{password}".encode("utf-8")
-        encoded = base64.b64encode(raw).decode("ascii")
-        return {"Authorization": f"Basic {encoded}"}
-
-    if auth_type == "custom_header":
-        header_name = str(auth_config.get("headerName") or "Authorization").strip() or "Authorization"
-        prefix = str(auth_config.get("valuePrefix") or "")
-        value = str(credentials.get("header_value") or "").strip()
-        if not value:
-            raise ValueError("Header value/token is required")
-        return {header_name: f"{prefix}{value}"}
-
-    raise ValueError(f"Unsupported custom MCP auth type: {auth_type}")
+    return get_auth_strategy(auth_type).build_headers(auth_config, credentials)
 
 
 def normalize_mcp_url(value: Any) -> str:

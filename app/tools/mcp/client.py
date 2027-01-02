@@ -82,3 +82,10 @@ class MCPClient:
             tool_name,
             arguments=arguments,
         )
+
+    async def __aenter__(self):
+        await self.connect()
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        await self.disconnect()

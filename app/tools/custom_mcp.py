@@ -5,6 +5,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from app.tools.mcp.client import MCPClient
+from app.tools.mcp.discovery import discover_mcp_tools
 from app.tools.schema import ToolDefinition
 
 
@@ -205,10 +206,7 @@ async def discover_custom_mcp_tools(
     config: dict[str, Any],
 ):
     adapter = CustomMCPAdapter(provider_id, config)
-    await adapter.connect()
-    mcp_tools = await adapter.list_tools()
-    tools = [
-        create_custom_mcp_tool(provider_id, adapter, mcp_tool)
-        for mcp_tool in mcp_tools
-    ]
-    return tools, adapter
+    return await discover_mcp_tools(
+        adapter,
+        lambda adp, mcp_tool: create_custom_mcp_tool(provider_id, adp, mcp_tool),
+    )

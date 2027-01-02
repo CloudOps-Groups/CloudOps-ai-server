@@ -84,9 +84,13 @@ async def build_selected_integration_tools(
         if discoverer is None:
             continue
 
-        discovered_tools, integration_connection = (
-            await discoverer(credentials)
-        )
+        try:
+            discovered_tools, integration_connection = (
+                await discoverer(credentials)
+            )
+        except Exception as e:
+            print(f"[tools] failed to discover integration {provider_id}: {e}")
+            continue
 
         tools.extend(discovered_tools)
 
@@ -98,9 +102,13 @@ async def build_selected_integration_tools(
         if not config:
             continue
 
-        discovered_tools, integration_connection = (
-            await discover_custom_mcp_tools(provider_id, config)
-        )
+        try:
+            discovered_tools, integration_connection = (
+                await discover_custom_mcp_tools(provider_id, config)
+            )
+        except Exception as e:
+            print(f"[tools] failed to discover custom MCP {provider_id}: {e}")
+            continue
 
         tools.extend(discovered_tools)
 
@@ -139,9 +147,13 @@ async def build_user_tools(
         if discoverer is None:
             continue
 
-        discovered_tools, integration_connection = (
-            await discoverer(credentials)
-        )
+        try:
+            discovered_tools, integration_connection = (
+                await discoverer(credentials)
+            )
+        except Exception as e:
+            print(f"[tools] failed to discover integration {provider_id}: {e}")
+            continue
 
         tools.extend(discovered_tools)
 
@@ -153,9 +165,13 @@ async def build_user_tools(
         if not config:
             continue
 
-        discovered_tools, integration_connection = (
-            await discover_custom_mcp_tools(provider_id, config)
-        )
+        try:
+            discovered_tools, integration_connection = (
+                await discover_custom_mcp_tools(provider_id, config)
+            )
+        except Exception as e:
+            print(f"[tools] failed to discover custom MCP {provider_id}: {e}")
+            continue
 
         tools.extend(discovered_tools)
 

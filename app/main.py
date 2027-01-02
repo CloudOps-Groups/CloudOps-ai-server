@@ -621,16 +621,33 @@ async def _stream_chat_events(
                         prepared.selected_tools,
                         prepared.user_id,
                     )
-                except Exception:
+                except Exception as tool_error:
+                    _log_ai_error(tool_error)
+                    err_msg = str(tool_error) or type(tool_error).__name__
                     yield _sse_event(
                         {
                             "type": "tool_result",
                             "id": tool_call.id,
                             "name": tool_call.name,
                             "ok": False,
+                            "error": err_msg,
                         }
                     )
-                    raise
+                    prepared.messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tool_call.id,
+                            "name": tool_call.name,
+                            "content": json.dumps(
+                                {
+                                    "ok": False,
+                                    "error": err_msg,
+                                },
+                                default=str,
+                            ),
+                        }
+                    )
+                    continue
 
                 yield _sse_event(
                     {

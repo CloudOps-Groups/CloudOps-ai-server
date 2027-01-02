@@ -807,10 +807,23 @@ async def test_mcp_connection(request: MCPTestRequest):
         raise HTTPException(status_code=504, detail="MCP connection test timed out")
     except Exception as error:
         _log_ai_error(error)
-        raise HTTPException(
-            status_code=502,
-            detail="MCP connection test failed",
-        )
+        detail = "MCP connection test failed"
+        # Provide a safe, non-secret hint for common failures.
+        msg = str(error)
+        lower = msg.lower()
+        if "401" in lower or "unauthorized" in lower or "forbidden" in lower:
+            detail = "MCP connection test failed: authentication rejected (check token/credentials)"
+        elif "404" in lower or "not found" in lower:
+            detail = "MCP connection test failed: MCP endpoint not found (check URL)"
+        elif "ssl" in lower or "certificate" in lower:
+            detail = "MCP connection test failed: TLS/SSL error"
+        elif "name or service not known" in lower or "nodename nor servname" in lower or "dns" in lower:
+            detail = "MCP connection test failed: could not resolve MCP host"
+        elif "connection" in lower and ("refused" in lower or "reset" in lower or "error" in lower):
+            detail = "MCP connection test failed: could not connect to MCP server"
+        elif "timed out" in lower or "timeout" in lower:
+            detail = "MCP connection test failed: connection timed out"
+        raise HTTPException(status_code=502, detail=detail)
 
 
 @app.post("/api/title")

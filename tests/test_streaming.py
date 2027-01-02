@@ -460,7 +460,11 @@ def test_stream_endpoint_reports_failed_tool_execution(
                         ]
                     )
                 )
-            ]
+            ],
+            [
+                StreamText("Tool failed. "),
+                StreamFinal(AIResponse(content="Tool failed.")),
+            ],
         ]
     )
 
@@ -548,10 +552,15 @@ def test_stream_endpoint_reports_failed_tool_execution(
             "id": "call-1",
             "name": "broken",
             "ok": False,
+            "error": "tool exploded",
         },
         {
-            "type": "error",
-            "message": "AI request failed: tool exploded",
+            "type": "token",
+            "content": "Tool failed. ",
+        },
+        {
+            "type": "done",
+            "response": "Tool failed.",
         },
     ]
     assert closed == [["connection-1"]]

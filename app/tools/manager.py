@@ -6,6 +6,10 @@ from .integration_registry import (
     get_integration_catalog,
 )
 from .schema import ToolDefinition
+from .custom_mcp import (
+    discover_custom_mcp_tools,
+    get_custom_mcp_config,
+)
 
 
 def get_user_integration_catalog(
@@ -22,12 +26,30 @@ def get_user_integration_catalog(
         tool_credentials.keys()
     )
 
-    return [
+    catalog = [
         integration
         for integration in get_integration_catalog()
         if integration["provider_id"]
         in connected_provider_ids
     ]
+
+    for provider_id, value in tool_credentials.items():
+        config = get_custom_mcp_config(tool_credentials, provider_id)
+        if not config:
+            continue
+
+        catalog.append(
+            {
+                "provider_id": provider_id,
+                "name": str(config.get("name") or provider_id),
+                "description": str(
+                    config.get("description")
+                    or "Custom MCP connector"
+                ),
+            }
+        )
+
+    return catalog
 
 async def build_selected_integration_tools(
     selected_provider_ids: list[str],
@@ -71,6 +93,20 @@ async def build_selected_integration_tools(
         if integration_connection is not None:
             connections.append(integration_connection)
 
+    for provider_id in selected:
+        config = get_custom_mcp_config(tool_credentials, provider_id)
+        if not config:
+            continue
+
+        discovered_tools, integration_connection = (
+            await discover_custom_mcp_tools(provider_id, config)
+        )
+
+        tools.extend(discovered_tools)
+
+        if integration_connection is not None:
+            connections.append(integration_connection)
+
     return tools, connections
 
 
@@ -105,6 +141,20 @@ async def build_user_tools(
 
         discovered_tools, integration_connection = (
             await discoverer(credentials)
+        )
+
+        tools.extend(discovered_tools)
+
+        if integration_connection is not None:
+            connections.append(integration_connection)
+
+    for provider_id, value in tool_credentials.items():
+        config = get_custom_mcp_config(tool_credentials, provider_id)
+        if not config:
+            continue
+
+        discovered_tools, integration_connection = (
+            await discover_custom_mcp_tools(provider_id, config)
         )
 
         tools.extend(discovered_tools)

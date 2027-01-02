@@ -76,6 +76,17 @@ class CustomHeaderAuthStrategy(AuthStrategy):
         return {header_name: f"{prefix}{value}"}
 
 
+class OAuthAuthStrategy(AuthStrategy):
+    auth_type = "oauth"
+
+    def build_headers(self, auth_config: dict[str, Any], credentials: dict[str, Any]) -> dict[str, str]:
+        token = str(credentials.get("access_token") or "").strip()
+        if not token:
+            raise ValueError("OAuth access token is required")
+        token_type = str(credentials.get("token_type") or "Bearer").strip() or "Bearer"
+        return {"Authorization": f"{token_type} {token}"}
+
+
 AUTH_STRATEGIES: dict[str, AuthStrategy] = {
     strategy.auth_type: strategy
     for strategy in (
@@ -83,6 +94,7 @@ AUTH_STRATEGIES: dict[str, AuthStrategy] = {
         BearerAuthStrategy(),
         BasicAuthStrategy(),
         CustomHeaderAuthStrategy(),
+        OAuthAuthStrategy(),
     )
 }
 

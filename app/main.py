@@ -38,6 +38,8 @@ from app.rca import (
     stream_rca,
 )
 
+import asyncio
+
 from app.tools.custom_mcp import (
     build_custom_mcp_headers,
     discover_custom_mcp_tools,
@@ -782,7 +784,10 @@ async def test_mcp_connection(request: MCPTestRequest):
         # Validate auth/header construction early for clear errors.
         build_custom_mcp_headers(config)
 
-        tools, adapter = await discover_custom_mcp_tools("test_connector", config)
+        tools, adapter = await asyncio.wait_for(
+            discover_custom_mcp_tools("test_connector", config),
+            timeout=15,
+        )
         try:
             tool_names = []
             for tool in tools[:20]:
@@ -794,15 +799,17 @@ async def test_mcp_connection(request: MCPTestRequest):
                 "tools": tool_names,
             }
         finally:
-            await adapter.disconnect()
+            await asyncio.wait_for(adapter.disconnect(), timeout=5)
 
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=504, detail="MCP connection test timed out")
     except Exception as error:
         _log_ai_error(error)
         raise HTTPException(
             status_code=502,
-            detail=f"MCP connection test failed: {error}",
+            detail="MCP connection test failed",
         )
 
 

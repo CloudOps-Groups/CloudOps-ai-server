@@ -107,6 +107,25 @@ def build_custom_mcp_headers(config: dict[str, Any]) -> dict[str, str]:
     return get_auth_strategy(auth_type).build_headers(auth_config, credentials)
 
 
+def _is_blocked_host(hostname: str) -> bool:
+    host = (hostname or "").lower().rstrip(".")
+    if host in {"localhost", "127.0.0.1", "::1", "0.0.0.0"} or host.endswith(".localhost") or host.endswith(".local") or host.endswith(".internal"):
+        return True
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address(host)
+        return (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+            or ip.is_unspecified
+        )
+    except ValueError:
+        return False
+
+
 def normalize_mcp_url(value: Any) -> str:
     url = str(value or "").strip()
     if not url:
@@ -117,6 +136,10 @@ def normalize_mcp_url(value: Any) -> str:
         raise ValueError("Invalid MCP URL")
     if parsed.username or parsed.password:
         raise ValueError("MCP URL must not include credentials")
+    if parsed.fragment:
+        raise ValueError("MCP URL must not include a fragment")
+    if _is_blocked_host(parsed.hostname or ""):
+        raise ValueError("MCP URL host is not allowed")
     return url
 
 

@@ -22,10 +22,17 @@ def _parse_json_response(content: str) -> dict[str, Any]:
 
     try:
         result = json.loads(content)
-    except json.JSONDecodeError as error:
-        raise ValueError(
-            f"Integration selector returned invalid JSON: {content}"
-        ) from error
+    except json.JSONDecodeError:
+        # Tolerate common model formatting issues (e.g. extra trailing brace).
+        start = content.find("{")
+        end = content.rfind("}")
+        candidate = content[start:end + 1] if start != -1 and end != -1 and end >= start else content
+        try:
+            result = json.loads(candidate)
+        except json.JSONDecodeError as error:
+            raise ValueError(
+                f"Integration selector returned invalid JSON: {content}"
+            ) from error
 
     if not isinstance(result, dict):
         raise ValueError(
@@ -93,7 +100,11 @@ If no integration is needed, return:
         tools=None,
     )
 
-    result = _parse_json_response(response.content)
+    try:
+        result = _parse_json_response(response.content)
+    except ValueError:
+        # Fail open: don't block chat if model returns malformed selector JSON.
+        return []
 
     selected = result.get("integrations")
 

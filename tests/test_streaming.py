@@ -551,7 +551,7 @@ def test_stream_endpoint_reports_failed_tool_execution(
         },
         {
             "type": "error",
-            "message": "AI request failed: RuntimeError",
+            "message": "AI request failed: tool exploded",
         },
     ]
     assert closed == [["connection-1"]]

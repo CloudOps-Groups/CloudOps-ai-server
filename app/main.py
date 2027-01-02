@@ -508,10 +508,13 @@ async def chat(request: ChatRequest):
 
     except Exception as error:
         _log_ai_error(error)
-
+        detail = str(error) or type(error).__name__
+        if isinstance(error, BaseExceptionGroup):
+            parts = [str(e) or type(e).__name__ for e in error.exceptions[:3]]
+            detail = "; ".join(parts) or type(error).__name__
         raise HTTPException(
             status_code=502,
-            detail=f"AI request failed: {type(error).__name__}",
+            detail=f"AI request failed: {detail}",
         )
 
     finally:
@@ -666,11 +669,14 @@ async def _stream_chat_events(
 
     except Exception as error:
         _log_ai_error(error)
-
+        detail = str(error) or type(error).__name__
+        if isinstance(error, BaseExceptionGroup):
+            parts = [str(e) or type(e).__name__ for e in error.exceptions[:3]]
+            detail = "; ".join(parts) or type(error).__name__
         yield _sse_event(
             {
                 "type": "error",
-                "message": f"AI request failed: {type(error).__name__}",
+                "message": f"AI request failed: {detail}",
             }
         )
 
@@ -693,10 +699,13 @@ async def chat_stream(request: ChatRequest):
         raise
     except Exception as error:
         _log_ai_error(error)
-
+        detail = str(error) or type(error).__name__
+        if isinstance(error, BaseExceptionGroup):
+            parts = [str(e) or type(e).__name__ for e in error.exceptions[:3]]
+            detail = "; ".join(parts) or type(error).__name__
         raise HTTPException(
             status_code=502,
-            detail=f"AI request failed: {type(error).__name__}",
+            detail=f"AI request failed: {detail}",
         )
 
     return StreamingResponse(
@@ -754,9 +763,16 @@ async def rca_stream(request: RCARequest):
         raise
     except Exception as error:
         _log_ai_error(error)
+        detail = str(error) or type(error).__name__
+        # Unwrap ExceptionGroup for a useful message.
+        if isinstance(error, BaseExceptionGroup):
+            parts = []
+            for e in error.exceptions[:3]:
+                parts.append(str(e) or type(e).__name__)
+            detail = "; ".join(parts) or type(error).__name__
         raise HTTPException(
             status_code=502,
-            detail=f"AI request failed: {type(error).__name__}",
+            detail=f"AI request failed: {detail}",
         )
 
     return StreamingResponse(

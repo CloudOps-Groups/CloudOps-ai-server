@@ -38,6 +38,12 @@ from app.rca import (
     stream_rca,
 )
 
+from app.tools.custom_mcp import (
+    build_custom_mcp_headers,
+    discover_custom_mcp_tools,
+    normalize_mcp_url,
+)
+
 
 app = FastAPI(title="CloudOps AI Server")
 
@@ -82,6 +88,12 @@ class RCARequest(BaseModel):
     ollama_base_url: str | None = None
     tool_credentials: dict[str, dict[str, object]] = {}
     context: list[dict] = []
+
+class MCPTestRequest(BaseModel):
+    mcp_url: str
+    auth_type: str = "none"
+    auth_config: dict[str, object] = {}
+    credentials: dict[str, object] = {}
 
 
 @dataclass
@@ -754,6 +766,44 @@ async def rca_stream(request: RCARequest):
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@app.post("/api/tools/mcp/test")
+async def test_mcp_connection(request: MCPTestRequest):
+    try:
+        config = {
+            "__custom_mcp__": True,
+            "name": "Test Connector",
+            "mcp_url": normalize_mcp_url(request.mcp_url),
+            "auth_type": request.auth_type,
+            "auth_config": request.auth_config,
+            "credentials": request.credentials,
+        }
+        # Validate auth/header construction early for clear errors.
+        build_custom_mcp_headers(config)
+
+        tools, adapter = await discover_custom_mcp_tools("test_connector", config)
+        try:
+            tool_names = []
+            for tool in tools[:20]:
+                function = tool.model_definition.get("function", {})
+                tool_names.append(function.get("name") or tool.id)
+            return {
+                "ok": True,
+                "toolCount": len(tools),
+                "tools": tool_names,
+            }
+        finally:
+            await adapter.disconnect()
+
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except Exception as error:
+        _log_ai_error(error)
+        raise HTTPException(
+            status_code=502,
+            detail=f"MCP connection test failed: {error}",
+        )
 
 
 @app.post("/api/title")

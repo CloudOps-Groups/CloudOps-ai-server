@@ -46,9 +46,24 @@ def _translate_status_error(
             f"The selected {provider_name} model was not found or is unavailable"
         )
 
+    detail = ""
+    try:
+        body = getattr(error, "body", None)
+        if isinstance(body, dict):
+            err = body.get("error")
+            if isinstance(err, dict):
+                detail = str(err.get("message") or err.get("code") or "")
+            elif err:
+                detail = str(err)
+        elif body:
+            detail = str(body)
+    except Exception:
+        detail = ""
+
+    suffix = f": {detail}" if detail else ""
     return ValueError(
         f"{ProviderErrorType.UNKNOWN.value}: "
-        f"{provider_name} request failed"
+        f"{provider_name} request failed (status {error.status_code}){suffix}"
     )
 
 
